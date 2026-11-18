@@ -251,7 +251,11 @@ void EthernetComponent::ethernet_lazy_init_() {
       .command_bits = 0,
       .address_bits = 0,
       .dummy_bits = 0,
+#ifdef USE_ETHERNET_W5500
+      .mode = this->spi_mode_,
+#else
       .mode = 0,
+#endif
       .duty_cycle_pos = 0,
       .cs_ena_pretrans = 0,
       .cs_ena_posttrans = 0,
