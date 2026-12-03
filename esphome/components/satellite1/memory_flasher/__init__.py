@@ -20,6 +20,7 @@ CODEOWNERS = ["@gnumpi"]
 DEPENDENCIES = ["satellite1", "memory_flasher"]
 
 MINIMUM_XMOS_FIRMWARE_VERSION = "v1.1.0-alpha.0"
+EQ_XMOS_FIRMWARE_VERSION = "v1.1.0-dev.154"
 CONF_SKIP_VERSION_CHECK = "skip_version_check"
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,7 +56,12 @@ def _validate_minimum_version(config):
         version = image[CONF_FLASH_IMAGE_VERSION]
         try:
             version_key = _version_key(version)
-            if not skip and version_key < _version_key(MINIMUM_XMOS_FIRMWARE_VERSION):
+            # The EQ prerelease is compatible even though dev sorts before alpha.
+            if (
+                not skip
+                and version_key != _version_key(EQ_XMOS_FIRMWARE_VERSION)
+                and version_key < _version_key(MINIMUM_XMOS_FIRMWARE_VERSION)
+            ):
                 raise cv.Invalid(
                     f"XMOS firmware {version} is below the Satellite1 minimum "
                     f"{MINIMUM_XMOS_FIRMWARE_VERSION}. Update "

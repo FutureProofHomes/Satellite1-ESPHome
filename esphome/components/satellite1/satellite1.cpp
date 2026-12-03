@@ -129,6 +129,9 @@ static bool is_status_frame_with_error(const uint8_t *buf, size_t len, uint8_t *
 
 void Satellite1::setup() {
   this->spi_setup();
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  this->speaker_eq_.setup();
+#endif
 
   if (this->xmos_rst_pin_) {
     this->xmos_rst_pin_->setup();
@@ -193,6 +196,9 @@ void Satellite1::loop() {
     case SAT_FLASH_CONNECTED_STATE:
       break;
   }
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  this->speaker_eq_.loop();
+#endif
 }
 
 static std::string prerelease_str(uint8_t pre_idx) {

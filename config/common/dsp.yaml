@@ -1,0 +1,49 @@
+satellite1:
+  speaker_eq:
+    profiles:
+      - id: sat1_2_smart_speaker
+        name: "Sat1.2 Smart Speaker (10/26)"
+        preamp_db: 8.0
+        limiter:
+          threshold_db: -1.0
+          attack_ms: 1.0
+          release_ms: 100.0
+        filters:
+          - {type: low_shelf, frequency_hz: 120, gain_db: 0.0, q: 0.707}
+          - {type: peak, frequency_hz: 1000, gain_db: 0.0, q: 0.707}
+          - {type: high_shelf, frequency_hz: 8000, gain_db: 0.0, q: 0.707}
+          - {type: peak, frequency_hz: 138, gain_db: -3.0, q: 1.93}
+          - {type: peak, frequency_hz: 1600, gain_db: -4.5, q: 4.0}
+          - {type: peak, frequency_hz: 3455, gain_db: -8.0, q: 2.66}
+          - {type: peak, frequency_hz: 5700, gain_db: 7.0, q: 3.42}
+          - {type: peak, frequency_hz: 13700, gain_db: -10.0, q: 1.0}
+          - {type: high_pass, frequency_hz: 60, q: 1.0}
+      # https://docs.futureproofhomes.net/assets/satellite1_eq_preset.txt
+      - id: sat1_1_smart_speaker
+        name: "Sat1.1 Smart Speaker"
+        preamp_db: 5.0
+        filters:
+          - {type: peak, frequency_hz: 850, gain_db: -4.6, q: 0.7}
+          - {type: peak, frequency_hz: 2000, gain_db: -4.9, q: 1.0}
+          - {type: high_pass, frequency_hz: 65.8, q: 1.0}
+          - {type: peak, frequency_hz: 5000, gain_db: 4.0, q: 1.0}
+          - {type: peak, frequency_hz: 8000, gain_db: -2.0, q: 1.0}
+          - {type: peak, frequency_hz: 2800, gain_db: -5.0, q: 3.0}
+
+select:
+  - platform: satellite1
+    satellite1: satellite1_id
+    name: Speaker EQ profile
+    entity_category: config
+
+api:
+  actions:
+    - action: set_speaker_eq_profile
+      variables:
+        profile_id: string
+      then:
+        - lambda: |-
+            const auto profile = profile_id.empty()
+                ? std::string_view{}
+                : std::string_view{profile_id.c_str(), profile_id.size()};
+            id(satellite1_id).get_speaker_eq()->select_profile(profile);

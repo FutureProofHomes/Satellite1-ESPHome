@@ -6,6 +6,7 @@
 #include <atomic>
 #include <optional>
 #include "microphone_mute.h"
+#include "speaker_eq.h"
 
 namespace esphome {
 namespace satellite1 {
@@ -206,6 +207,12 @@ class Satellite1 : public Component,
     return this->published_audio_availability_.load(std::memory_order_acquire);
   }
   bool audio_available() const { return this->audio_availability() == AudioAvailability::AVAILABLE; }
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  SpeakerEq *get_speaker_eq() { return &this->speaker_eq_; }
+  void set_speaker_eq_profiles(const EqProfile *profiles, size_t count) {
+    this->speaker_eq_.set_profiles(profiles, count);
+  }
+#endif
   MicrophoneMuteState &microphone_mute() { return this->microphone_mute_; }
   template<typename F> void add_on_audio_availability_callback(F &&callback) {
     this->audio_availability_callback_.add(std::forward<F>(callback));
@@ -244,6 +251,9 @@ class Satellite1 : public Component,
   uint8_t dc_status_register_[DC_STATUS_REGISTER::REGISTER_LEN];
   bool status_register_valid_{false};
   MicrophoneMuteState microphone_mute_;
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  SpeakerEq speaker_eq_{this};
+#endif
   bool status_refresh_attempted_{false};
   bool spi_flash_direct_access_enabled_{false};
   bool boot_recovery_pending_{false};

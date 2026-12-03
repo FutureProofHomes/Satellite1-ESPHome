@@ -13,7 +13,7 @@ substitutions:
   component_name: Core
 
   esp32_fw_version: dev
-  xmos_fw_version: "v1.1.0-beta.2"
+  xmos_fw_version: "v1.1.0-dev.154"
   # Dashboard/custom builds also flash the embedded XMOS image automatically.
   # Override to "false" for manual flashing; minimum-version validation still applies.
   xmos_auto_flash_on_boot: "true"
@@ -83,6 +83,7 @@ packages:
   buttons: !include common/buttons.yaml
   ha: !include common/home_assistant.yaml
   spk: !include common/speaker.yaml
+  dsp: !include common/dsp.yaml
   mp: !include common/media_player.yaml
   va: !include common/voice_assistant.yaml
   timer: !include common/timer.yaml
