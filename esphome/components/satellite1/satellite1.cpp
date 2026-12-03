@@ -2,12 +2,14 @@
 #include <cstdio>
 #include "esp_rom_gpio.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome {
 namespace satellite1 {
 
 static const char *TAG = "Satellite1";
+static constexpr uint32_t READ_REPLY_TURNAROUND_US = 1000;
 
 AudioAvailability Satellite1::calculate_audio_availability_() const {
   if (this->boot_recovery_pending_)
@@ -261,11 +263,12 @@ bool Satellite1::transfer(uint8_t resource_id, uint8_t command, uint8_t *payload
 
   uint8_t send_recv_buf[256 + 3] = {0};
   int status_report_dummies = std::max<int>(0, DC_STATUS_REGISTER::REGISTER_LEN - payload_len - 1);
+  const bool is_read = (command & CONTROL_CMD_READ_BIT) != 0;
 
   for (int attempts = retry ? 3 : 0;; --attempts) {
     send_recv_buf[0] = resource_id;
     send_recv_buf[1] = command;
-    send_recv_buf[2] = payload_len + !!(command & CONTROL_CMD_READ_BIT);
+    send_recv_buf[2] = payload_len + is_read;
     if (payload_len > 0 && payload != nullptr) {
       memcpy(&send_recv_buf[3], payload, payload_len);
     }
@@ -281,6 +284,7 @@ bool Satellite1::transfer(uint8_t resource_id, uint8_t command, uint8_t *payload
   if (send_recv_buf[0] == CONTROL_COMMAND_IGNORED_IN_DEVICE) {
     return false;
   }
+  const uint32_t read_request_released_us = is_read ? micros() : 0;
 
   uint8_t status_code = 0;
   if (is_status_frame_with_error(send_recv_buf, sizeof(send_recv_buf), &status_code)) {
@@ -312,8 +316,17 @@ bool Satellite1::transfer(uint8_t resource_id, uint8_t command, uint8_t *payload
     }
   }
 
-  if (command & CONTROL_CMD_READ_BIT) {
+  if (is_read) {
+    // A one-tick delay can wake almost immediately. Honor the XMOS turnaround
+    // from request CS release, using unsigned subtraction across micros() wrap.
     vTaskDelay(1);
+    const uint32_t elapsed_us = micros() - read_request_released_us;
+    if (elapsed_us <= READ_REPLY_TURNAROUND_US) {
+      // Allow for the timer's one-microsecond resolution.
+      delayMicroseconds(READ_REPLY_TURNAROUND_US + 1 - elapsed_us);
+    }
+
+    // The read was accepted. If the reply is not ready, repeat only the fetch.
     for (int attempts = retry ? 3 : 0;; --attempts) {
       memset(send_recv_buf, 0, payload_len + 3);
       this->enable();
