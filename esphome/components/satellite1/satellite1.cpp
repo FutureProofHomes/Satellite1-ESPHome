@@ -2,12 +2,23 @@
 #include <cstdio>
 #include "esp_rom_gpio.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome {
 namespace satellite1 {
 
 static const char *TAG = "Satellite1";
+static constexpr uint32_t READ_REPLY_TURNAROUND_US = 1000;
+
+static void wait_for_reply_turnaround(uint32_t released_us) {
+  vTaskDelay(1);
+  const uint32_t elapsed_us = micros() - released_us;
+  if (elapsed_us <= READ_REPLY_TURNAROUND_US) {
+    // Allow for the timer's one-microsecond resolution.
+    delayMicroseconds(READ_REPLY_TURNAROUND_US + 1 - elapsed_us);
+  }
+}
 
 AudioAvailability Satellite1::calculate_audio_availability_() const {
   if (this->boot_recovery_pending_)
@@ -220,14 +231,7 @@ std::string Satellite1::status_string() {
 bool Satellite1::request_status_register_update(bool retry) {
   this->status_refresh_timestamp_ = millis();
   this->status_refresh_attempted_ = true;
-  bool status_report_received = false;
-  if (!this->transfer(0, 0, nullptr, 0, &status_report_received, retry)) {
-    return false;
-  }
-  if (!status_report_received) {
-    return false;
-  }
-  return true;
+  return this->transfer_result(0, 0, nullptr, 0, retry).ok();
 }
 
 bool Satellite1::get_cached_dc_status(DC_STATUS_REGISTER::register_id reg, uint8_t *value) {
@@ -255,50 +259,80 @@ bool Satellite1::is_xmos_boot_settling_(uint32_t now) {
 
 bool Satellite1::transfer(uint8_t resource_id, uint8_t command, uint8_t *payload, uint8_t payload_len,
                           bool *status_report_received, bool retry) {
+  const auto result = this->transfer_result(resource_id, command, payload, payload_len, retry);
+  if (status_report_received != nullptr && result.status_report_received)
+    *status_report_received = true;
+  if (result.outcome == TransferOutcome::CONTROLLER_REJECTED) {
+    const uint8_t status = *result.controller_status;
+    ESP_LOGW(TAG, "SPI read command failed: res=%u cmd=0x%02X status=%u (%s)", resource_id, command, status,
+             dc_status_to_string(status));
+  } else if (result.outcome == TransferOutcome::INVALID_REPLY && (command & CONTROL_CMD_READ_BIT) != 0) {
+    ESP_LOGW(TAG, "SPI read unexpected frame: res=%u cmd=0x%02X", resource_id, command);
+  } else if (result.outcome == TransferOutcome::NO_REPLY && !this->xmos_booting_) {
+    ESP_LOGW(TAG, "SPI no response: res=%u cmd=0x%02X", resource_id, command);
+  }
+  return result.ok() || result.outcome == TransferOutcome::SUBMITTED;
+}
+
+TransferResult Satellite1::transfer_result(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len,
+                                           bool retry) {
+  return this->transfer_result_(resource_id, command, payload, payload_len, retry, false);
+}
+
+TransferResult Satellite1::transfer_result_(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len,
+                                            bool retry, bool require_staged_status) {
+  constexpr size_t HEADER_BYTES = 3;
+  constexpr size_t STATUS_FRAME_BYTES = 2 + DC_STATUS_REGISTER::REGISTER_LEN;
+  const bool is_read = (command & CONTROL_CMD_READ_BIT) != 0;
+  if (payload_len > UINT8_MAX - is_read || (payload_len != 0 && payload == nullptr))
+    return {TransferOutcome::INVALID_REQUEST};
   if (this->spi_flash_direct_access_enabled_ || this->is_xmos_boot_settling_(millis())) {
-    return false;
+    return {TransferOutcome::BLOCKED};
   }
 
-  uint8_t send_recv_buf[256 + 3] = {0};
-  int status_report_dummies = std::max<int>(0, DC_STATUS_REGISTER::REGISTER_LEN - payload_len - 1);
-
-  for (int attempts = retry ? 3 : 0;; --attempts) {
-    send_recv_buf[0] = resource_id;
-    send_recv_buf[1] = command;
-    send_recv_buf[2] = payload_len + !!(command & CONTROL_CMD_READ_BIT);
-    if (payload_len > 0 && payload != nullptr) {
-      memcpy(&send_recv_buf[3], payload, payload_len);
+  uint8_t frame[UINT8_MAX + HEADER_BYTES];
+  auto exchange = [&](uint8_t resource, uint8_t cmd, uint8_t wire_len, const uint8_t *data, size_t data_len,
+                      size_t clocks) {
+    for (int attempts = retry ? 3 : 0;; --attempts) {
+      memset(frame, 0, clocks);
+      frame[0] = resource;
+      frame[1] = cmd;
+      frame[2] = wire_len;
+      if (data_len != 0)
+        memcpy(frame + HEADER_BYTES, data, data_len);
+      this->enable();
+      this->transfer_array(frame, clocks);
+      this->disable();
+      if (frame[0] != CONTROL_COMMAND_IGNORED_IN_DEVICE)
+        return true;
+      if (attempts == 0)
+        return false;
+      vTaskDelay(1);
     }
-    this->enable();
-    this->transfer_array(&send_recv_buf[0], payload_len + 3 + status_report_dummies);
-    this->disable();
-    if (send_recv_buf[0] != CONTROL_COMMAND_IGNORED_IN_DEVICE || attempts == 0) {
-      break;
-    }
-    vTaskDelay(1);
-  }
-
-  if (send_recv_buf[0] == CONTROL_COMMAND_IGNORED_IN_DEVICE) {
-    return false;
-  }
+  };
+  const size_t request_clocks = std::max(STATUS_FRAME_BYTES, HEADER_BYTES + payload_len);
+  if (!exchange(resource_id, command, static_cast<uint8_t>(payload_len + is_read), is_read ? nullptr : payload,
+                is_read ? 0 : payload_len, request_clocks))
+    return {TransferOutcome::REQUEST_DROPPED};
+  const uint32_t read_request_released_us = is_read ? micros() : 0;
 
   uint8_t status_code = 0;
-  if (is_status_frame_with_error(send_recv_buf, sizeof(send_recv_buf), &status_code)) {
+  if (is_status_frame_with_error(frame, request_clocks, &status_code)) {
     ESP_LOGD(TAG, "SPI status frame after cmd: res=%u cmd=0x%02X status=%u (%s)", resource_id, command, status_code,
              dc_status_to_string(status_code));
   }
 
-  // XMOS not responding at all
-  if ((send_recv_buf[0] + send_recv_buf[1] + send_recv_buf[2]) == 0) {
-    if (!this->xmos_booting_) {
-      ESP_LOGW(TAG, "SPI no response: res=%u cmd=0x%02X rx=[00 00 00]", resource_id, command);
-    }
-    return false;
-  }
+  if ((frame[0] | frame[1] | frame[2]) == 0)
+    return {TransferOutcome::NO_REPLY};
+  if (frame[0] != DC_RESOURCE::CNTRL_ID && frame[0] != DC_RET_STATUS::PAYLOAD_AVAILABLE)
+    return {TransferOutcome::INVALID_REPLY};
 
-  // Got status register report
-  if (send_recv_buf[0] == DC_RESOURCE::CNTRL_ID && send_recv_buf[1] == DC_RET_STATUS::CMD_SUCCESS) {
-    memcpy(this->dc_status_register_, &send_recv_buf[2], DC_STATUS_REGISTER::REGISTER_LEN);
+  // Only the request window can refresh the cached status registers.
+  const bool refreshed = frame[0] == DC_RESOURCE::CNTRL_ID && frame[1] == DC_RET_STATUS::CMD_SUCCESS;
+  if (require_staged_status && !refreshed)
+    return {TransferOutcome::INVALID_REPLY};
+  if (refreshed) {
+    memcpy(this->dc_status_register_, frame + 2, DC_STATUS_REGISTER::REGISTER_LEN);
     this->status_register_valid_ = true;
     if (this->dc_status_register_[DC_STATUS_REGISTER::DEVICE_STATUS] == DEVICE_STATUS_READY_VALUE &&
         !this->boot_recovery_pending_) {
@@ -307,52 +341,43 @@ bool Satellite1::transfer(uint8_t resource_id, uint8_t command, uint8_t *payload
     } else {
       this->microphone_mute_.invalidate_hardware();
     }
-    if (status_report_received != nullptr) {
-      *status_report_received = true;
-    }
   }
 
-  if (command & CONTROL_CMD_READ_BIT) {
-    vTaskDelay(1);
-    for (int attempts = retry ? 3 : 0;; --attempts) {
-      memset(send_recv_buf, 0, payload_len + 3);
-      this->enable();
-      this->transfer_array(&send_recv_buf[0], payload_len + 3);
-      this->disable();
-      if (send_recv_buf[0] != CONTROL_COMMAND_IGNORED_IN_DEVICE || attempts == 0) {
-        break;
-      }
-      vTaskDelay(1);
-    }
+  if (resource_id == 0 && command == 0 && payload_len == 0)
+    return {refreshed ? TransferOutcome::SUCCESS : TransferOutcome::INVALID_REPLY, {}, refreshed};
+  if (!is_read)
+    return {TransferOutcome::SUBMITTED, {}, refreshed};
 
-    if (send_recv_buf[0] == CONTROL_COMMAND_IGNORED_IN_DEVICE) {
-      return false;
-    }
-
-    if (is_status_frame_with_error(send_recv_buf, sizeof(send_recv_buf), &status_code)) {
-      ESP_LOGD(TAG, "SPI status frame during read: res=%u cmd=0x%02X status=%u (%s)", resource_id, command, status_code,
-               dc_status_to_string(status_code));
-    }
-
-    if (send_recv_buf[0] != DC_RET_STATUS::PAYLOAD_AVAILABLE) {
-      ESP_LOGW(TAG, "SPI read unexpected frame: res=%u cmd=0x%02X rx=[0x%02X 0x%02X 0x%02X]", resource_id, command,
-               send_recv_buf[0], send_recv_buf[1], send_recv_buf[2]);
-      this->log_last_command_status_(resource_id, command, "unexpected read frame");
-      return false;
-    }
-
-    if (send_recv_buf[1] != DC_RET_STATUS::CMD_SUCCESS) {
-      ESP_LOGW(TAG, "SPI read command failed: res=%u cmd=0x%02X status=%u (%s)", resource_id, command, send_recv_buf[1],
-               dc_status_to_string(send_recv_buf[1]));
-      return false;
-    }
-
-    if (payload_len > 0 && payload != nullptr) {
-      memcpy(payload, &send_recv_buf[2], payload_len);
-    }
+  wait_for_reply_turnaround(read_request_released_us);
+  // Once accepted, repeat only the fetch if XMOS drops that window.
+  if (!exchange(0, 0, 0, nullptr, 0, HEADER_BYTES + payload_len))
+    return {TransferOutcome::NO_REPLY, {}, refreshed};
+  if ((frame[0] == DC_RESOURCE::CNTRL_ID || frame[0] == DC_RET_STATUS::PAYLOAD_AVAILABLE) &&
+      frame[1] != DC_RET_STATUS::CMD_SUCCESS)
+    return {TransferOutcome::CONTROLLER_REJECTED, frame[1], refreshed};
+  if (frame[0] != DC_RET_STATUS::PAYLOAD_AVAILABLE) {
+    const auto outcome =
+        (frame[0] | frame[1] | frame[2]) == 0 ? TransferOutcome::NO_REPLY : TransferOutcome::INVALID_REPLY;
+    return {outcome, {}, refreshed};
   }
+  if (payload_len != 0)
+    memcpy(payload, frame + 2, payload_len);
+  return {TransferOutcome::SUCCESS, DC_RET_STATUS::CMD_SUCCESS, refreshed};
+}
 
-  return true;
+TransferResult Satellite1::write_with_status(uint8_t resource_id, uint8_t command, uint8_t *payload,
+                                             size_t payload_len) {
+  if ((command & CONTROL_CMD_READ_BIT) != 0 || (resource_id == 0 && command == 0 && payload_len == 0))
+    return {TransferOutcome::INVALID_REQUEST};
+  const auto submission = this->transfer_result(resource_id, command, payload, payload_len);
+  if (submission.outcome != TransferOutcome::SUBMITTED)
+    return submission;
+  wait_for_reply_turnaround(micros());
+  uint8_t status = 0;
+  const auto lookup = this->transfer_result_(CONTROL_SPECIAL_RESID, CONTROL_GET_LAST_COMMAND_STATUS, &status,
+                                             sizeof(status), true, true);
+  const bool refreshed = submission.status_report_received || lookup.status_report_received;
+  return {TransferOutcome::SUBMITTED, {}, refreshed, lookup.ok() ? std::optional<uint8_t>{status} : std::nullopt};
 }
 
 void Satellite1::set_spi_flash_direct_access_mode(bool enable) {
@@ -476,39 +501,6 @@ bool Satellite1::read_control_version_(uint8_t *version) {
 
   *version = resp;
   return true;
-}
-
-bool Satellite1::read_last_command_status_(uint8_t *status) {
-  if (status == nullptr) {
-    return false;
-  }
-
-  uint8_t resp = 0;
-  if (!this->transfer(CONTROL_SPECIAL_RESID, CONTROL_GET_LAST_COMMAND_STATUS, &resp, sizeof(resp))) {
-    return false;
-  }
-
-  *status = resp;
-  return true;
-}
-
-void Satellite1::log_last_command_status_(uint8_t resource_id, uint8_t command, const char *context) {
-  if (this->status_query_in_progress_) {
-    return;
-  }
-  if ((resource_id == CONTROL_SPECIAL_RESID) && (command == CONTROL_GET_LAST_COMMAND_STATUS)) {
-    return;
-  }
-
-  this->status_query_in_progress_ = true;
-  uint8_t status = 0;
-  if (this->read_last_command_status_(&status)) {
-    ESP_LOGW(TAG, "SPI %s: res=%u cmd=0x%02X status=%u (%s)", context, resource_id, command, status,
-             dc_status_to_string(status));
-  } else {
-    ESP_LOGW(TAG, "SPI %s: res=%u cmd=0x%02X (failed to read last status)", context, resource_id, command);
-  }
-  this->status_query_in_progress_ = false;
 }
 
 bool Satellite1::check_for_xmos_(bool quiet) {
