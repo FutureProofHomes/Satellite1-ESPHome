@@ -44,6 +44,7 @@ ethernet:
     number: GPIO3
     ignore_strapping_warning: true
   interrupt_pin: GPIO38
+  reset_pin: GPIO2
   on_connect:
     - lambda: id(network_controller).ethernet_connected();
   on_disconnect:

@@ -3,6 +3,7 @@
 #if defined(USE_ETHERNET) && defined(USE_ESP32)
 
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "w5500_custom_spi.h"
@@ -178,11 +179,45 @@ void EthernetComponent::loop() {
   }
 }
 
+#ifdef USE_ETHERNET_W5500
+static esp_err_t reset_w5500(gpio_num_t pin) {
+  // Set the output latch before enabling the output to avoid a short reset pulse.
+  esp_err_t err = gpio_set_level(pin, 0);
+  if (err != ESP_OK)
+    return err;
+  gpio_config_t config{};
+  config.pin_bit_mask = 1ULL << pin;
+  config.mode = GPIO_MODE_OUTPUT;
+  err = gpio_config(&config);
+  if (err != ESP_OK)
+    return err;
+
+  // W5500 RSTn requires at least 500 us low and up to 1 ms for PLL lock.
+  delayMicroseconds(2000);
+  err = gpio_set_level(pin, 1);
+  if (err == ESP_OK)
+    delayMicroseconds(10000);
+  return err;
+}
+#endif
+
 void EthernetComponent::setup() {
   if (esp_reset_reason() != ESP_RST_DEEPSLEEP) {
     // Delay here to allow power to stabilise before Ethernet is initialized.
     delay(300);  // NOLINT
   }
+
+#ifdef USE_ETHERNET_W5500
+  // Reset before the network controller starts, even if it boots into Wi-Fi.
+  if (this->type_ == ETHERNET_TYPE_W5500 && this->reset_pin_ >= 0) {
+    const auto err = reset_w5500(static_cast<gpio_num_t>(this->reset_pin_));
+    if (err != ESP_OK) {
+      this->disabled_ = true;
+      this->log_error_and_mark_failed_(err, "W5500 hardware reset failed");
+      return;
+    }
+  }
+#endif
 
   if (this->enable_on_boot_) {
     this->ethernet_lazy_init_();
@@ -312,7 +347,12 @@ void EthernetComponent::ethernet_lazy_init_() {
 #endif
 
   phy_config.phy_addr = this->phy_addr_spi_;
+#ifdef USE_ETHERNET_W5500
+  // setup() has already handled RSTn; skip the SDK's shorter reset pulse.
+  phy_config.reset_gpio_num = this->type_ == ETHERNET_TYPE_W5500 ? -1 : this->reset_pin_;
+#else
   phy_config.reset_gpio_num = this->reset_pin_;
+#endif
 
   esp_eth_mac_t *mac = nullptr;
 #elif defined(USE_ETHERNET_OPENETH)
@@ -548,6 +588,12 @@ void EthernetComponent::ethernet_lazy_init_() {
 void EthernetComponent::enable() {
   if (!this->disabled_)
     return;
+
+#ifdef USE_ETHERNET_W5500
+  // Do not initialize a W5500 whose boot reset failed.
+  if (this->type_ == ETHERNET_TYPE_W5500 && this->reset_pin_ >= 0 && this->is_failed())
+    return;
+#endif
 
   ESP_LOGD(TAG, "Enabling");
   this->ethernet_lazy_init_();
