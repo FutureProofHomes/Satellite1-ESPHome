@@ -132,6 +132,7 @@ status_led:
 satellite1:
   id: satellite1_id
   spi_id: spi_0
+  spi_drive_strength: ${satellite1_spi_drive_strength}
   cs_pin: GPIO10
   data_rate: 8000000
   spi_mode: MODE3

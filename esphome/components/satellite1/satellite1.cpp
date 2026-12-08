@@ -4,6 +4,9 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_ESP32
+#include <driver/gpio.h>
+#endif
 
 namespace esphome {
 namespace satellite1 {
@@ -127,7 +130,34 @@ static bool is_status_frame_with_error(const uint8_t *buf, size_t len, uint8_t *
   return true;
 }
 
+#ifdef USE_ESP32
+void Satellite1::apply_spi_drive_strength_() {
+  if (this->spi_drive_strength_ < 0)
+    return;
+
+  // These pads belong to the shared bus, including the XMOS boot flash.
+  const auto requested = static_cast<gpio_drive_cap_t>(this->spi_drive_strength_);
+  for (const auto pin : {this->spi_clk_pin_, this->spi_mosi_pin_}) {
+    const auto gpio = static_cast<gpio_num_t>(pin);
+    auto actual = GPIO_DRIVE_CAP_DEFAULT;
+    auto err = gpio_set_drive_capability(gpio, requested);
+    if (err == ESP_OK)
+      err = gpio_get_drive_capability(gpio, &actual);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "GPIO%u SPI drive configuration failed: %s", pin, esp_err_to_name(err));
+    } else if (actual != requested) {
+      ESP_LOGW(TAG, "GPIO%u SPI drive readback: %d (expected %d)", pin, actual, requested);
+    } else {
+      ESP_LOGI(TAG, "GPIO%u SPI drive capability: %d", pin, actual);
+    }
+  }
+}
+#endif
+
 void Satellite1::setup() {
+#ifdef USE_ESP32
+  this->apply_spi_drive_strength_();
+#endif
   this->spi_setup();
 #ifdef USE_SATELLITE1_SPEAKER_EQ
   this->speaker_eq_.setup();
