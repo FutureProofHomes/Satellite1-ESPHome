@@ -4,6 +4,14 @@ substitutions:
 packages:
   wifi_provisioning: !include wifi_improv.yaml
 
+esp32:
+  framework:
+    sdkconfig_options:
+      # Shared by Ethernet and Wi-Fi, separate from the W5500's 16 KiB RX ring.
+      # SACK helps TCP recover from loss when bursts outpace that ring.
+      CONFIG_LWIP_TCP_WND_DEFAULT: "65536"
+      CONFIG_LWIP_TCP_SACK_OUT: "y"
+
 network:
   priority:
     - ethernet
