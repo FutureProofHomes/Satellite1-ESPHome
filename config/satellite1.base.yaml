@@ -78,7 +78,7 @@ dashboard_import:
 
 packages:
   core_board: !include common/core_board.yaml
-  wifi: !include common/wifi_improv.yaml
+  network: !include common/network.yaml
   sensors: !include common/hat_sensors.yaml
   buttons: !include common/buttons.yaml
   ha: !include common/home_assistant.yaml
@@ -94,6 +94,13 @@ packages:
   ## OPTIONAL COMPONENTS
   # debug: !include common/debug.yaml
   # developer: !include common/developer.yaml
+
+script:
+  - id: !extend network_prepare_restart
+    then:
+      # A network change must not interrupt an XMOS firmware write.
+      - wait_until:
+          not: memory_flasher.in_progress
 
 fusb302b:
   id: pd_fusb302b
