@@ -4,7 +4,7 @@
 
 namespace esphome::network_switching {
 
-enum class BootReason : uint8_t { BOOT_REASON_POWER_ON, BOOT_REASON_SOFTWARE, BOOT_REASON_OTHER };
+enum class BootReason : uint8_t { BOOT_REASON_POWER_ON, BOOT_REASON_SOFTWARE, BOOT_REASON_USB, BOOT_REASON_OTHER };
 enum class Phase : uint8_t {
   PHASE_WIFI_READY,
   PHASE_ETHERNET_REQUESTED,
@@ -36,8 +36,11 @@ struct Record {
         return {Phase::PHASE_ETHERNET_CONNECTING};
       return {Phase::PHASE_WIFI_READY};
     }
-    if (reason == BootReason::BOOT_REASON_SOFTWARE &&
-        (this->phase == Phase::PHASE_ETHERNET_REQUESTED || this->phase == Phase::PHASE_ETHERNET_CONNECTED))
+    // USB resets can restore a verified connection, but cannot replay a
+    // pending transition or release a Wi-Fi fallback latch.
+    if ((this->phase == Phase::PHASE_ETHERNET_CONNECTED &&
+         (reason == BootReason::BOOT_REASON_SOFTWARE || reason == BootReason::BOOT_REASON_USB)) ||
+        (this->phase == Phase::PHASE_ETHERNET_REQUESTED && reason == BootReason::BOOT_REASON_SOFTWARE))
       return {Phase::PHASE_ETHERNET_CONNECTING};
     if (this->phase != Phase::PHASE_WIFI_READY && this->phase != Phase::PHASE_WIFI_REARMED)
       return {Phase::PHASE_WIFI_BLOCKED};

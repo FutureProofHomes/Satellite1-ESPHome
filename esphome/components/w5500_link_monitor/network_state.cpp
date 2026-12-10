@@ -43,6 +43,7 @@ bool NetworkState::boot() {
   const auto reset = esp_reset_reason();
   const auto reason = reset == ESP_RST_POWERON ? BootReason::BOOT_REASON_POWER_ON
                       : reset == ESP_RST_SW    ? BootReason::BOOT_REASON_SOFTWARE
+                      : reset == ESP_RST_USB   ? BootReason::BOOT_REASON_USB
                                                : BootReason::BOOT_REASON_OTHER;
   const Record next = this->record_.boot(reason);
   this->retry_armed_ = next.phase == Phase::PHASE_WIFI_READY || next.phase == Phase::PHASE_WIFI_REARMED;
