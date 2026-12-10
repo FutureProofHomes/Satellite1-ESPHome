@@ -23,12 +23,15 @@ esphome:
       then:
         - lambda: |-
             // Probe after W5500 reset, before Ethernet takes ownership or the API lists entities.
-            id(retry_ethernet_button).set_internal(!id(link_monitor).probe_chip());
+            const bool w5500_detected = id(link_monitor).probe_chip();
+            id(retry_ethernet_button).set_internal(!w5500_detected);
+            id(network_selection_status).set_internal(!w5500_detected);
             id(network_controller).boot(
                 []() { id(network_connection_ready).execute(); },
                 []() { id(control_leds).execute(); },
                 []() { id(improv_ble_in_progress) = false; },
                 []() { id(network_restart).execute(); });
+            id(wifi_signal_strength).set_internal(id(network_controller).ethernet_boot());
 
 esp32_ble:
   enable_on_boot: false
@@ -103,6 +106,7 @@ text_sensor:
   - platform: template
     name: Network Status
     id: network_selection_status
+    internal: true
     entity_category: diagnostic
     update_interval: 2s
     lambda: |-
