@@ -22,6 +22,8 @@ esphome:
     - priority: 205
       then:
         - lambda: |-
+            // Probe after W5500 reset, before Ethernet takes ownership or the API lists entities.
+            id(retry_ethernet_button).set_internal(!id(link_monitor).probe_chip());
             id(network_controller).boot(
                 []() { id(network_connection_ready).execute(); },
                 []() { id(control_leds).execute(); },
@@ -90,14 +92,16 @@ button:
     id: network_restart_button
     internal: true
   - platform: template
-    name: Retry Ethernet
-    entity_category: config
+    id: retry_ethernet_button
+    name: Restart to Try Ethernet
+    internal: true
+    entity_category: diagnostic
     on_press:
       - lambda: id(network_controller).retry_ethernet();
 
 text_sensor:
   - platform: template
-    name: Network Selection
+    name: Network Status
     id: network_selection_status
     entity_category: diagnostic
     update_interval: 2s

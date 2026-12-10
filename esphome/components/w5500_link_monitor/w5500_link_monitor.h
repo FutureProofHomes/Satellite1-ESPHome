@@ -21,6 +21,7 @@ class W5500LinkMonitor final : public PollingComponent {
   void on_shutdown() override;
   // SPI's BUS setup must finish first, but deselect W5500 before XMOS's IO setup.
   float get_setup_priority() const override { return setup_priority::IO + 1.0f; }
+  bool probe_chip();
   bool start();
   bool stop();
   bool watch_ethernet();

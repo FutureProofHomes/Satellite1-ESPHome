@@ -8,6 +8,7 @@ namespace esphome::w5500_link_monitor {
 
 static const char *const TAG = "w5500_link_monitor";
 static constexpr uint16_t VERSIONR = 0x0039;
+static constexpr uint8_t W5500_VERSION = 0x04;
 static constexpr uint16_t PHYCFGR = 0x002E;
 
 void W5500LinkMonitor::setup() {
@@ -19,6 +20,15 @@ void W5500LinkMonitor::setup() {
   config.mode = GPIO_MODE_OUTPUT;
   if (gpio_set_level(static_cast<gpio_num_t>(this->cs_pin_), 1) != ESP_OK || gpio_config(&config) != ESP_OK)
     this->mark_failed(LOG_STR("Could not deassert W5500 chip select"));
+}
+
+bool W5500LinkMonitor::probe_chip() {
+  if (!this->start())
+    return false;
+  uint8_t version;
+  const bool detected = this->read_register_(VERSIONR, version) && version == W5500_VERSION;
+  const bool detached = this->stop();
+  return detected && detached;
 }
 
 bool W5500LinkMonitor::start() {
@@ -134,7 +144,7 @@ void W5500LinkMonitor::update() {
     uint8_t version;
     uint8_t phy;
     transport_ok = this->read_register_(VERSIONR, version);
-    if (transport_ok && version == 4) {
+    if (transport_ok && version == W5500_VERSION) {
       transport_ok = this->read_register_(PHYCFGR, phy);
       // 0xFF is valid: PHY out of reset, all-capable mode, and 100 Mbps full-duplex link up.
       if (transport_ok && (phy & 0x80) != 0)
