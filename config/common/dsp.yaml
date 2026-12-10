@@ -2,7 +2,7 @@ satellite1:
   speaker_eq:
     profiles:
       - id: sat1_2_smart_speaker
-        name: "Sat1.2 Smart Speaker (10/26)"
+        name: "Black Crossover (after 9/26)"
         preamp_db: 8.0
         limiter:
           threshold_db: -1.0
@@ -20,7 +20,7 @@ satellite1:
           - {type: high_pass, frequency_hz: 60, q: 1.0}
       # https://docs.futureproofhomes.net/assets/satellite1_eq_preset.txt
       - id: sat1_1_smart_speaker
-        name: "Sat1.1 Smart Speaker"
+        name: "Red Crossover (before 9/26)"
         preamp_db: 5.0
         filters:
           - {type: peak, frequency_hz: 850, gain_db: -4.6, q: 0.7}
