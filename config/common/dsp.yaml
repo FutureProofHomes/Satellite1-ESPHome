@@ -33,7 +33,7 @@ satellite1:
 select:
   - platform: satellite1
     satellite1: satellite1_id
-    name: Speaker EQ profile
+    name: EQ profile
     entity_category: config
 
 api:
