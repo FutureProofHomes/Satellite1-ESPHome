@@ -10,7 +10,7 @@ from esphome.const import CONF_ID, CONF_NAME, CONF_TYPE
 
 CONF_SPEAKER_EQ = "speaker_eq"
 CONF_PROFILES = "profiles"
-BYPASS_NAME = "Bypass"
+BYPASS_NAME = "Off"
 
 # XMOS filter type codes and section costs.
 FILTER_TYPES = {
@@ -59,7 +59,7 @@ def validate_profiles(profiles: list[dict]) -> list[dict]:
         if profile_id in ids:
             raise cv.Invalid("Duplicate profile ID", [index, CONF_ID])
         if not name.strip() or "\0" in name or name in names:
-            raise cv.Invalid("Profile names must be nonempty and unique; Bypass is reserved", [index, CONF_NAME])
+            raise cv.Invalid(f"Profile names must be nonempty and unique; {BYPASS_NAME} is reserved", [index, CONF_NAME])
         ids.add(profile_id)
         names.add(name)
         sections = 0
