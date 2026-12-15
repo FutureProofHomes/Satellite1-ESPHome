@@ -71,10 +71,21 @@ std::optional<size_t> SpeakerEq::option_index(Profile profile) const {
 }
 
 void SpeakerEq::select_option(size_t index) {
+  if (this->active_slot_ == 0)
+    return;
   if (index == 0)
-    this->select_profile_(Profile::BYPASS);
+    this->select_profile_(this->active_slot_, Profile::BYPASS);
   else if (index <= this->profile_count_)
-    this->select_profile_(static_cast<Profile>(FIRST_PRESET + index - 1));
+    this->select_profile_(this->active_slot_, static_cast<Profile>(FIRST_PRESET + index - 1));
+}
+
+void SpeakerEq::set_active_outputs(bool speaker, bool line_out) {
+  const uint8_t slot = speaker ? eq::SPEAKER_SLOT : (line_out ? eq::LINE_OUT_SLOT : 0);
+  if (slot == this->active_slot_)
+    return;
+  this->active_slot_ = slot;
+  this->poll_delay_ = 0;
+  this->set_confirmed_profile_(Profile::NONE);
 }
 
 static uint32_t read_u32(const uint8_t *bytes) {
@@ -96,9 +107,9 @@ static void put_float(uint8_t *bytes, float value) {
     bytes[i] = static_cast<uint8_t>(bits >> (8 * i));
 }
 
-static eq::Slot make_speaker_slot(const EqProfile &profile) {
+static eq::Slot make_slot(uint8_t output_slot, const EqProfile &profile) {
   eq::Slot slot{};
-  slot[0] = eq::SPEAKER_SLOT;
+  slot[0] = output_slot;
   put_float(&slot[1], profile.preamp_db);
   put_float(&slot[5], profile.limiter_db);
   put_float(&slot[9], profile.attack_ms);
@@ -119,15 +130,22 @@ static eq::Slot make_speaker_slot(const EqProfile &profile) {
 void SpeakerEq::setup() {
   if (this->profile_count_ == 0)
     return;
-  this->profile_pref_ =
+  auto &speaker = this->output_(eq::SPEAKER_SLOT);
+  auto &line_out = this->output_(eq::LINE_OUT_SLOT);
+  // The original stable-ID preference already represents the speaker selection.
+  speaker.preference =
       global_preferences->make_preference<SavedProfileId>(fnv1_hash("satellite1.speaker_eq.profile.v3"));
+  line_out.preference =
+      global_preferences->make_preference<SavedProfileId>(fnv1_hash("satellite1.speaker_eq.line_out.v1"));
+  const auto decode_id = [this](const SavedProfileId &id) {
+    const auto *end = static_cast<const char *>(memchr(id.data(), '\0', id.size()));
+    return end != nullptr ? this->find_profile_id_(std::string_view(id.data(), end - id.data())) : Profile::NONE;
+  };
+  SavedProfileId saved_id{};
   Profile stored = Profile::NONE;
-  SavedProfileId stored_id{};
-  if (this->profile_pref_.load(&stored_id)) {
-    const auto *end = static_cast<const char *>(memchr(stored_id.data(), '\0', stored_id.size()));
-    if (end != nullptr)
-      stored = this->find_profile_id_(std::string_view(stored_id.data(), end - stored_id.data()));
-    this->rewrite_saved_profile_ = stored == Profile::NONE;
+  if (speaker.preference.load(&saved_id)) {
+    stored = decode_id(saved_id);
+    speaker.rewrite_saved = stored == Profile::NONE;
   } else {
     auto legacy_v2 = global_preferences->make_preference<uint32_t>(fnv1_hash("satellite1.speaker_eq.profile.v2"));
     auto legacy_v1 = global_preferences->make_preference<uint8_t>(fnv1_hash("satellite1.speaker_eq.profile.v1"));
@@ -135,15 +153,21 @@ void SpeakerEq::setup() {
     uint8_t old_key;
     if (legacy_v2.load(&key)) {
       stored = this->find_profile_id_(legacy_profile_id(key));
-      this->rewrite_saved_profile_ = true;
+      speaker.rewrite_saved = true;
     } else if (legacy_v1.load(&old_key)) {
       stored = this->find_profile_id_(legacy_profile_id(old_key));
-      this->rewrite_saved_profile_ = true;
+      speaker.rewrite_saved = true;
     }
   }
-  if (stored != Profile::NONE) {
-    this->saved_profile_ = stored;
-    this->requested_ = stored;
+  if (stored != Profile::NONE)
+    speaker.saved = speaker.requested = stored;
+  saved_id = {};
+  if (line_out.preference.load(&saved_id)) {
+    stored = decode_id(saved_id);
+    if (stored != Profile::NONE)
+      line_out.saved = line_out.requested = stored;
+    else
+      line_out.rewrite_saved = true;
   }
   this->audio_was_available_ = this->satellite_->audio_available();
   this->satellite_->add_on_audio_availability_callback([this]() { this->reset_connection_(); });
@@ -160,25 +184,27 @@ Profile SpeakerEq::confirmed_profile() const {
 bool SpeakerEq::select_profile(std::string_view id) {
   const auto profile = this->find_profile_id_(id);
   if (profile != Profile::NONE)
-    return this->select_profile_(profile);
+    return this->select_profile_(eq::SPEAKER_SLOT, profile);
   ESP_LOGW(TAG, "Unknown speaker EQ profile ID");
   return false;
 }
 
-bool SpeakerEq::select_profile_(Profile profile) {
+bool SpeakerEq::select_profile_(uint8_t slot, Profile profile) {
   if (this->availability() == EqAvailability::UNAVAILABLE) {
     ESP_LOGW(TAG, "Speaker EQ is unavailable on this XMOS firmware");
     return false;
   }
-  if (this->requested_ == profile && !this->slot_apply_stopped_)
+  auto &output = this->output_(slot);
+  if (output.requested == profile && !output.stopped)
     return true;
-  if (this->confirmed_ != Profile::NONE || this->slot_apply_stopped_)
+  if (this->confirmed_ != Profile::NONE || output.stopped)
     this->poll_delay_ = 0;
-  this->requested_ = profile;
-  this->awaiting_fresh_slot_result_ = false;
-  this->slot_write_attempts_ = 0;
-  this->slot_apply_stopped_ = false;
-  this->set_confirmed_profile_(Profile::NONE);
+  output.requested = profile;
+  output.awaiting_fresh_result = false;
+  output.write_attempts = 0;
+  output.stopped = false;
+  if (slot == this->active_slot_)
+    this->set_confirmed_profile_(Profile::NONE);
   return true;
 }
 
@@ -187,13 +213,18 @@ void SpeakerEq::reset_connection_() {
   if (audio_available == this->audio_was_available_)
     return;
   this->audio_was_available_ = audio_available;
-  if (!audio_available)
-    this->requested_ = this->saved_profile_;
+  for (auto &output : this->outputs_) {
+    if (!audio_available)
+      output.requested = output.saved;
+    output.resident = Profile::NONE;
+    output.awaiting_fresh_result = false;
+    output.write_attempts = 0;
+    output.stopped = false;
+  }
   this->availability_ = EqAvailability::UNKNOWN;
   this->pending_routing_.reset();
-  this->awaiting_fresh_slot_result_ = false;
-  this->slot_write_attempts_ = 0;
-  this->slot_apply_stopped_ = false;
+  this->writing_slot_ = 0;
+  this->readback_slot_ = 0;
   this->retrying_ = false;
   this->poll_delay_ = 0;
   this->set_confirmed_profile_(Profile::NONE);
@@ -205,12 +236,13 @@ void SpeakerEq::unavailable_() {
   this->set_confirmed_profile_(Profile::NONE);
 }
 
-void SpeakerEq::retry_(const char *operation) {
+void SpeakerEq::retry_(const char *operation, bool clear_selection) {
   if (!this->retrying_)
     ESP_LOGW(TAG, "Speaker EQ %s unconfirmed; retrying", operation);
   this->retrying_ = true;
   this->poll_delay_ = RETRY_MS;
-  this->set_confirmed_profile_(Profile::NONE);
+  if (clear_selection)
+    this->set_confirmed_profile_(Profile::NONE);
 }
 
 bool SpeakerEq::read_info_(eq::Info &info) {
@@ -245,44 +277,45 @@ bool SpeakerEq::read_info_(eq::Info &info) {
     this->retrying_ = false;
   }
   this->availability_ = EqAvailability::AVAILABLE;
-  info = {bytes[8] != 0, bytes[9], bytes[10], bytes[11] != 0, bytes[12], read_u32(&bytes[36])};
+  info = {bytes[8] != 0, bytes[9], bytes[10], bytes[11] != 0, {bytes[12], bytes[13]}, read_u32(&bytes[36])};
   return true;
 }
 
-void SpeakerEq::write_routing_(bool enabled, uint32_t bank_sequence) {
+void SpeakerEq::write_routing_(uint8_t slot, bool enabled, uint32_t bank_sequence) {
   // An unacknowledged write can still have reached XMOS.
-  this->pending_routing_ = PendingRouting{bank_sequence, enabled};
-  uint8_t routing[] = {static_cast<uint8_t>(enabled), eq::SPEAKER_SLOT};
-  this->write_command_(eq::CMD_SET_ROUTING, routing, sizeof(routing), "routing write");
+  this->pending_routing_ = PendingRouting{bank_sequence, slot, enabled};
+  uint8_t routing[] = {static_cast<uint8_t>(enabled), slot};
+  this->write_command_(this->active_slot_, eq::CMD_SET_ROUTING, routing, sizeof(routing), "routing write");
 }
 
-void SpeakerEq::write_command_(uint8_t command, uint8_t *payload, uint8_t length, const char *operation) {
+void SpeakerEq::write_command_(uint8_t slot, uint8_t command, uint8_t *payload, uint8_t length, const char *operation) {
   const auto result = this->satellite_->write_with_status(eq::RESID, command, payload, length);
   if (!this->retrying_ && result.last_command_status)
     ESP_LOGD(TAG, "XMOS global status after speaker EQ %s: %u", operation, *result.last_command_status);
   if (result.last_command_status != DC_RET_STATUS::CMD_SUCCESS)
-    this->retry_(operation);
+    this->retry_(operation, slot == this->active_slot_);
 }
 
-void SpeakerEq::confirm_(Profile profile) {
-  if (this->confirmed_ != profile)
-    ESP_LOGI(TAG, "XMOS speaker EQ profile confirmed: %s", this->profile_id_(profile));
-  this->retrying_ = false;
-  this->poll_delay_ = HEARTBEAT_MS;
-  this->awaiting_fresh_slot_result_ = false;
-  this->slot_write_attempts_ = 0;
-  if (profile != this->saved_profile_ || this->rewrite_saved_profile_) {
-    const std::string_view id(this->profile_id_(profile));
+void SpeakerEq::save_profile_(OutputProfile &output) {
+  if (output.requested != output.saved || output.rewrite_saved) {
+    const std::string_view id(this->profile_id_(output.requested));
     SavedProfileId stored{};
     id.copy(stored.data(), stored.size() - 1);
-    if (id.size() < stored.size() && this->profile_pref_.save(&stored)) {
-      this->saved_profile_ = profile;
-      this->rewrite_saved_profile_ = false;
+    if (id.size() < stored.size() && output.preference.save(&stored)) {
+      output.saved = output.requested;
+      output.rewrite_saved = false;
     } else {
       ESP_LOGW(TAG, "Could not save confirmed speaker EQ profile");
     }
   }
-  this->set_confirmed_profile_(profile);
+}
+
+void SpeakerEq::confirm_(uint8_t slot) {
+  auto &output = this->output_(slot);
+  if (this->confirmed_ != output.requested)
+    ESP_LOGI(TAG, "XMOS EQ slot %u profile confirmed: %s", slot, this->profile_id_(output.requested));
+  this->save_profile_(output);
+  this->set_confirmed_profile_(output.requested);
 }
 
 void SpeakerEq::set_confirmed_profile_(Profile profile) {
@@ -292,75 +325,93 @@ void SpeakerEq::set_confirmed_profile_(Profile profile) {
   this->confirmed_profile_callback_.call(profile);
 }
 
-void SpeakerEq::reconcile_speaker_profile_(const eq::Info &info) {
-  if (info.speaker_status == eq::SLOT_PENDING) {
-    if (this->slot_write_attempts_ != 0)
-      this->awaiting_fresh_slot_result_ = true;
-    this->set_confirmed_profile_(Profile::NONE);
-    return;
-  }
+bool SpeakerEq::read_slot_(eq::Slot &readback) {
+  const auto result = this->satellite_->transfer_result(eq::RESID, eq::CMD_GET_SLOT | CONTROL_CMD_READ_BIT,
+                                                        readback.data(), readback.size());
+  if (result.ok())
+    this->readback_slot_ = readback[0] <= eq::LINE_OUT_SLOT ? readback[0] : 0;
+  return result.ok();
+}
 
-  const Profile profile = this->requested_;
-  const auto &definition = *this->find_profile_(profile);
-  auto speaker_slot = make_speaker_slot(definition);
-  bool matching_rejection = false;
-  if (info.speaker_status != eq::SLOT_EMPTY) {
-    eq::Slot readback{};
-    // GET_SLOT returns the most recently written slot, including its slot ID.
-    const auto result = this->satellite_->transfer_result(eq::RESID, eq::CMD_GET_SLOT | CONTROL_CMD_READ_BIT,
-                                                          readback.data(), readback.size());
-    if (!result.ok()) {
-      this->retry_("slot readback");
-      return;
-    }
-    if (readback == speaker_slot && info.speaker_status == eq::SLOT_OK) {
-      this->awaiting_fresh_slot_result_ = false;
-      if (!info.enabled || info.slot != eq::SPEAKER_SLOT) {
-        this->set_confirmed_profile_(Profile::NONE);
-        this->write_routing_(true, info.bank_sequence);
-        return;
-      }
-      if (info.bypass == eq::BYPASS_OVERLOAD) {
-        this->retry_("speaker routing");
-        return;
-      }
-      if (info.limiter_required && this->confirmed_ != profile)
-        ESP_LOGW(TAG, "XMOS reports %s requires limiting", definition.id);
-      this->confirm_(profile);
-      return;
-    }
-    matching_rejection = readback == speaker_slot && info.speaker_status == eq::SLOT_REJECTED_HEADROOM;
-    // Neither the global command status nor the global design count can
-    // distinguish a dropped retry from the same old rejection.
-    if (matching_rejection && this->awaiting_fresh_slot_result_) {
-      this->slot_apply_stopped_ = true;
+bool SpeakerEq::reconcile_slot_(uint8_t slot, const eq::Info &info) {
+  auto &output = this->output_(slot);
+  const bool active = slot == this->active_slot_;
+  const auto status = info.slot_status[slot - 1];
+  if (status == eq::SLOT_PENDING) {
+    if (output.write_attempts != 0)
+      output.awaiting_fresh_result = true;
+    if (active)
       this->set_confirmed_profile_(Profile::NONE);
-      ESP_LOGW(TAG, "XMOS rejected %s on headroom; select a profile again to retry", definition.id);
-      return;
-    }
-    ESP_LOGD(TAG, "Unexpected speaker EQ slot readback (slot %u, design status %u)", readback[0], info.speaker_status);
+    return false;
   }
 
-  this->set_confirmed_profile_(Profile::NONE);
-  if (this->slot_write_attempts_ >= MAX_SLOT_WRITE_ATTEMPTS) {
-    this->slot_apply_stopped_ = true;
-    ESP_LOGW(TAG, "XMOS slot write for %s unconfirmed after %u attempts; select a profile again to retry",
-             definition.id, this->slot_write_attempts_);
-    return;
+  const bool writing = this->writing_slot_ == slot;
+  const auto profile = output.requested;
+  const auto *definition = this->find_profile_(profile);
+  // A verified bank remains usable after a write to the other slot replaces GET_SLOT's view.
+  if (!writing && status == eq::SLOT_OK && output.resident == profile && this->readback_slot_ != 0 &&
+      this->readback_slot_ != slot)
+    return true;
+
+  eq::Slot readback{};
+  if ((writing || status != eq::SLOT_EMPTY) && !this->read_slot_(readback)) {
+    this->retry_("slot readback", active);
+    return false;
   }
-  // Do not update the slot XMOS is currently routing through. First confirm bypass.
-  if (info.enabled && info.slot == eq::SPEAKER_SLOT) {
-    this->write_routing_(false, info.bank_sequence);
-    return;
+  this->writing_slot_ = 0;
+  if (definition == nullptr)
+    return true;  // A Bypass request superseded the outstanding write.
+
+  auto expected = make_slot(slot, *definition);
+  if (readback == expected && status == eq::SLOT_OK) {
+    output.resident = profile;
+    output.awaiting_fresh_result = false;
+    output.write_attempts = 0;
+    return true;
   }
-  ++this->slot_write_attempts_;
-  this->awaiting_fresh_slot_result_ = !matching_rejection;
-  this->write_command_(eq::CMD_SET_SLOT, speaker_slot.data(), speaker_slot.size(), "slot write");
+
+  output.resident = Profile::NONE;
+  if (active)
+    this->set_confirmed_profile_(Profile::NONE);
+  const bool matching_rejection = readback == expected && status == eq::SLOT_REJECTED_HEADROOM;
+  // Global status and design counts cannot distinguish a dropped write from an old rejection.
+  if (matching_rejection && output.awaiting_fresh_result) {
+    output.stopped = true;
+    ESP_LOGW(TAG, "XMOS rejected slot %u profile %s on headroom; select it again to retry", slot, definition->id);
+    return false;
+  }
+  if (output.write_attempts >= MAX_SLOT_WRITE_ATTEMPTS) {
+    output.stopped = true;
+    ESP_LOGW(TAG, "XMOS slot %u write for %s unconfirmed after %u attempts; select it again to retry", slot,
+             definition->id, output.write_attempts);
+    return false;
+  }
+  // Do not replace a routed slot or play the previous output's EQ while preparing the active one.
+  if (info.enabled && (info.slot == slot || active)) {
+    this->write_routing_(slot, false, info.bank_sequence);
+    return false;
+  }
+  ++output.write_attempts;
+  output.awaiting_fresh_result = !matching_rejection;
+  this->writing_slot_ = slot;
+  this->readback_slot_ = 0;
+  this->write_command_(slot, eq::CMD_SET_SLOT, expected.data(), expected.size(), "slot write");
+  return false;
 }
 
 void SpeakerEq::loop() {
   if (this->profile_count_ == 0 || !this->satellite_->audio_available() ||
-      this->availability_ == EqAvailability::UNAVAILABLE || this->slot_apply_stopped_)
+      this->availability_ == EqAvailability::UNAVAILABLE)
+    return;
+  const uint8_t active = this->active_slot_;
+  const uint8_t inactive = active == eq::SPEAKER_SLOT ? eq::LINE_OUT_SLOT : eq::SPEAKER_SLOT;
+  auto &background = this->output_(inactive);
+  const auto needs_restore = [](const OutputProfile &output) {
+    return !output.stopped && (output.requested != output.saved || output.rewrite_saved ||
+                               (output.requested != Profile::BYPASS && output.requested != output.resident));
+  };
+  if (active != 0 && this->output_(active).stopped && this->poll_delay_ != 0 && !needs_restore(background) &&
+      this->writing_slot_ == 0 && !this->pending_routing_)
     return;
   const uint32_t now = millis();
   if (now - this->last_poll_ < this->poll_delay_)
@@ -375,22 +426,68 @@ void SpeakerEq::loop() {
     // GET_INFO can see the new routing before the design task publishes its bank.
     // The audio-frame bypass reason can lag publication indefinitely while idle.
     const auto &pending = *this->pending_routing_;
-    const bool routing_visible = info.enabled == pending.enabled && info.slot == eq::SPEAKER_SLOT;
+    const bool routing_visible = info.enabled == pending.enabled && info.slot == pending.slot;
     if (routing_visible && info.bank_sequence == pending.previous_bank_sequence)
       return;
     // If the route is not visible, reconcile the observed state and retry if needed.
     this->pending_routing_.reset();
   }
-  if (this->requested_ == Profile::BYPASS) {
+  for (uint8_t slot : {eq::SPEAKER_SLOT, eq::LINE_OUT_SLOT}) {
+    if (info.slot_status[slot - 1] != eq::SLOT_OK)
+      this->output_(slot).resident = Profile::NONE;
+  }
+
+  // GET_SLOT cannot address a slot: finish the outstanding readback before another SET_SLOT.
+  const uint8_t writing = this->writing_slot_;
+  if (writing != 0) {
+    if (info.enabled && info.slot != active) {
+      // The DAC changed while a slot was being designed. Don't keep playing the old route.
+      this->write_routing_(active != 0 ? active : info.slot, false, info.bank_sequence);
+      return;
+    }
+    if (!this->reconcile_slot_(writing, info))
+      return;
+    if (writing != active)
+      this->save_profile_(this->output_(writing));
+  }
+
+  auto *output = active != 0 ? &this->output_(active) : nullptr;
+  if (output == nullptr || output->requested == Profile::BYPASS || output->stopped) {
     if (info.enabled) {
       this->set_confirmed_profile_(Profile::NONE);
-      this->write_routing_(false, info.bank_sequence);
-    } else {
-      this->confirm_(Profile::BYPASS);
+      this->write_routing_(active != 0 ? active : info.slot, false, info.bank_sequence);
+      return;
     }
+    if (output != nullptr && !output->stopped)
+      this->confirm_(active);
   } else {
-    this->reconcile_speaker_profile_(info);
+    if (writing != active && !this->reconcile_slot_(active, info))
+      return;
+    if (!info.enabled || info.slot != active) {
+      this->set_confirmed_profile_(Profile::NONE);
+      this->write_routing_(active, true, info.bank_sequence);
+      return;
+    }
+    if (info.bypass == eq::BYPASS_OVERLOAD) {
+      this->retry_("active routing");
+      return;
+    }
+    if (info.limiter_required && this->confirmed_ != output->requested)
+      ESP_LOGW(TAG, "XMOS reports %s requires limiting", this->profile_id_(output->requested));
+    this->confirm_(active);
   }
+
+  // An inactive preset can be restored without routing it through the shared stream.
+  for (uint8_t slot : {eq::SPEAKER_SLOT, eq::LINE_OUT_SLOT}) {
+    auto &profile = this->output_(slot);
+    if (slot != active && needs_restore(profile)) {
+      if (profile.requested != Profile::BYPASS && !this->reconcile_slot_(slot, info))
+        return;
+      this->save_profile_(profile);
+    }
+  }
+  this->retrying_ = false;
+  this->poll_delay_ = HEARTBEAT_MS;
 }
 
 }  // namespace esphome::satellite1

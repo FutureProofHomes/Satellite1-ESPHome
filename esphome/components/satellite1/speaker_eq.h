@@ -49,7 +49,9 @@ class SpeakerEq {
   void setup();
   void loop();
 
+  // The native API explicitly targets the speaker; the select targets the committed output.
   bool select_profile(std::string_view profile_id);
+  void set_active_outputs(bool speaker, bool line_out);
   void select_option(size_t index);
   std::optional<size_t> option_index(Profile profile) const;
   EqAvailability availability() const;
@@ -60,17 +62,30 @@ class SpeakerEq {
   }
 
  protected:
-  bool select_profile_(Profile profile);
+  struct OutputProfile {
+    ESPPreferenceObject preference;
+    Profile saved{Profile::BYPASS};
+    Profile requested{Profile::BYPASS};
+    Profile resident{Profile::NONE};
+    bool rewrite_saved{false};
+    bool awaiting_fresh_result{false};
+    uint8_t write_attempts{0};
+    bool stopped{false};
+  };
+  OutputProfile &output_(uint8_t slot) { return this->outputs_[slot - 1]; }
+  bool select_profile_(uint8_t slot, Profile profile);
   Profile find_profile_id_(std::string_view id) const;
   const EqProfile *find_profile_(Profile profile) const;
   const char *profile_id_(Profile profile) const;
   bool read_info_(eq::Info &info);
-  void reconcile_speaker_profile_(const eq::Info &info);
-  void write_routing_(bool enabled, uint32_t bank_sequence);
-  void write_command_(uint8_t command, uint8_t *payload, uint8_t length, const char *operation);
-  void confirm_(Profile profile);
+  bool reconcile_slot_(uint8_t slot, const eq::Info &info);
+  bool read_slot_(eq::Slot &readback);
+  void write_routing_(uint8_t slot, bool enabled, uint32_t bank_sequence);
+  void write_command_(uint8_t slot, uint8_t command, uint8_t *payload, uint8_t length, const char *operation);
+  void save_profile_(OutputProfile &output);
+  void confirm_(uint8_t slot);
   void set_confirmed_profile_(Profile profile);
-  void retry_(const char *operation);
+  void retry_(const char *operation, bool clear_selection = true);
   void unavailable_();
   void reset_connection_();
 
@@ -78,21 +93,20 @@ class SpeakerEq {
   const EqProfile *profiles_{nullptr};
   size_t profile_count_{0};
   EqAvailability availability_{EqAvailability::UNKNOWN};
-  ESPPreferenceObject profile_pref_;
-  bool rewrite_saved_profile_{false};
-  Profile saved_profile_{Profile::BYPASS};
-  Profile requested_{Profile::BYPASS};
+  std::array<OutputProfile, 2> outputs_;
+  // Configurations without a DAC proxy retain the speaker-only behavior.
+  uint8_t active_slot_{eq::SPEAKER_SLOT};
+  uint8_t writing_slot_{0};
+  uint8_t readback_slot_{0};
   Profile confirmed_{Profile::NONE};
   CallbackManager<void(Profile)> confirmed_profile_callback_;
   struct PendingRouting {
     uint32_t previous_bank_sequence;
+    uint8_t slot;
     bool enabled;
   };
   std::optional<PendingRouting> pending_routing_;
-  bool awaiting_fresh_slot_result_{false};
-  uint8_t slot_write_attempts_{0};
   bool audio_was_available_{false};
-  bool slot_apply_stopped_{false};
   bool retrying_{false};
   uint32_t last_poll_{0};
   uint32_t poll_delay_{0};

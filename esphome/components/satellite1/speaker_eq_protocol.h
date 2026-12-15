@@ -28,7 +28,7 @@ struct Info {
   uint8_t slot;
   uint8_t bypass;
   bool limiter_required;
-  uint8_t speaker_status;
+  std::array<uint8_t, 2> slot_status;
   uint32_t bank_sequence;
 };
 
