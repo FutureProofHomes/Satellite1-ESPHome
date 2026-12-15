@@ -4,7 +4,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
 #include <atomic>
+#include <optional>
 #include "microphone_mute.h"
+#include "speaker_eq.h"
 
 namespace esphome {
 namespace satellite1 {
@@ -41,7 +43,14 @@ enum dc_resource_enum {
 }
 
 namespace DC_RET_STATUS {
-enum dc_ret_status_enum { CMD_SUCCESS = 0, DEVICE_BUSY = 7, PAYLOAD_AVAILABLE = 23 };
+enum dc_ret_status_enum {
+  CMD_SUCCESS = 0,
+  BAD_COMMAND = 2,
+  BAD_RESOURCE = 5,
+  DEVICE_BUSY = 7,
+  PAYLOAD_AVAILABLE = 23,
+  WRONG_COMMAND = 65,
+};
 }
 
 namespace DC_STATUS_REGISTER {
@@ -54,6 +63,27 @@ enum register_id {
   REGISTER_LEN = 10
 };
 }
+
+enum class TransferOutcome : uint8_t {
+  SUCCESS,
+  SUBMITTED,
+  CONTROLLER_REJECTED,
+  REQUEST_DROPPED,
+  NO_REPLY,
+  INVALID_REPLY,
+  BLOCKED,
+  INVALID_REQUEST,
+};
+
+struct TransferResult {
+  TransferOutcome outcome;
+  std::optional<uint8_t> controller_status{};
+  bool status_report_received{false};
+  // Global diagnostic only; not attributable to a particular write.
+  std::optional<uint8_t> last_command_status{};
+
+  bool ok() const { return this->outcome == TransferOutcome::SUCCESS; }
+};
 
 namespace DC_DFU_CMD {
 enum dc_dfu_cmd_id {
@@ -139,6 +169,15 @@ class Satellite1 : public Component,
   bool transfer(uint8_t resource_id, uint8_t command, uint8_t *payload, uint8_t payload_len,
                 bool *status_report_received = nullptr, bool retry = true);
 
+  // The request exchange returns the previous staged response. SUBMITTED
+  // therefore does not imply controller acceptance of a write.
+  TransferResult transfer_result(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len,
+                                 bool retry = true);
+
+  // Main-loop only. Read the global status immediately after submission.
+  // A submitted write stays unconfirmed even if this lookup succeeds.
+  TransferResult write_with_status(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len);
+
   /**
    * @brief Requests an update to the XMOS device controller's status registers.
    *
@@ -168,12 +207,25 @@ class Satellite1 : public Component,
     return this->published_audio_availability_.load(std::memory_order_acquire);
   }
   bool audio_available() const { return this->audio_availability() == AudioAvailability::AVAILABLE; }
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  SpeakerEq *get_speaker_eq() { return &this->speaker_eq_; }
+  void set_speaker_eq_profiles(const EqProfile *profiles, size_t count) {
+    this->speaker_eq_.set_profiles(profiles, count);
+  }
+#endif
   MicrophoneMuteState &microphone_mute() { return this->microphone_mute_; }
   template<typename F> void add_on_audio_availability_callback(F &&callback) {
     this->audio_availability_callback_.add(std::forward<F>(callback));
   }
 
   void set_xmos_rst_pin(GPIOPin *xmos_rst_pin) { this->xmos_rst_pin_ = xmos_rst_pin; }
+#ifdef USE_ESP32
+  void set_spi_drive_strength(uint8_t clk_pin, uint8_t mosi_pin, uint8_t strength) {
+    this->spi_clk_pin_ = clk_pin;
+    this->spi_mosi_pin_ = mosi_pin;
+    this->spi_drive_strength_ = strength;
+  }
+#endif
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
@@ -181,6 +233,14 @@ class Satellite1 : public Component,
   void xmos_hardware_reset();
 
  protected:
+#ifdef USE_ESP32
+  void apply_spi_drive_strength_();
+  uint8_t spi_clk_pin_{0};
+  uint8_t spi_mosi_pin_{0};
+  int8_t spi_drive_strength_{-1};
+#endif
+  TransferResult transfer_result_(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len,
+                                  bool retry, bool require_staged_status);
   void notify_audio_availability_();
   AudioAvailability calculate_audio_availability_() const;
   void start_xmos_boot_();
@@ -191,8 +251,6 @@ class Satellite1 : public Component,
   bool read_control_version_(uint8_t *version);
   bool is_device_ready_(bool quiet = false);
   bool check_for_xmos_(bool quiet = false);
-  bool read_last_command_status_(uint8_t *status);
-  void log_last_command_status_(uint8_t resource_id, uint8_t command, const char *context);
   CallbackManager<void()> state_callback_{};
   CallbackManager<void()> audio_availability_callback_{};
   std::atomic<AudioAvailability> published_audio_availability_{AudioAvailability::NOT_CONNECTED};
@@ -206,12 +264,14 @@ class Satellite1 : public Component,
   uint8_t dc_status_register_[DC_STATUS_REGISTER::REGISTER_LEN];
   bool status_register_valid_{false};
   MicrophoneMuteState microphone_mute_;
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  SpeakerEq speaker_eq_{this};
+#endif
   bool status_refresh_attempted_{false};
   bool spi_flash_direct_access_enabled_{false};
   bool boot_recovery_pending_{false};
   bool xmos_boot_settle_pending_{false};
   bool xmos_booting_{false};
-  bool status_query_in_progress_{false};
   uint8_t control_version_{0};
   std::string hat_serial_{};
 

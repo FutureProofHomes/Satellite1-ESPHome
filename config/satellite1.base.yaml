@@ -13,7 +13,7 @@ substitutions:
   component_name: Core
 
   esp32_fw_version: dev
-  xmos_fw_version: "v1.1.0"
+  xmos_fw_version: "v1.2.0-beta.0"
   # Dashboard/custom builds also flash the embedded XMOS image automatically.
   # Override to "false" for manual flashing; minimum-version validation still applies.
   xmos_auto_flash_on_boot: "true"
@@ -78,11 +78,12 @@ dashboard_import:
 
 packages:
   core_board: !include common/core_board.yaml
-  wifi: !include common/wifi_improv.yaml
+  network: !include common/network.yaml
   sensors: !include common/hat_sensors.yaml
   buttons: !include common/buttons.yaml
   ha: !include common/home_assistant.yaml
   spk: !include common/speaker.yaml
+  dsp: !include common/dsp.yaml
   mp: !include common/media_player.yaml
   va: !include common/voice_assistant.yaml
   timer: !include common/timer.yaml
@@ -93,6 +94,13 @@ packages:
   ## OPTIONAL COMPONENTS
   # debug: !include common/debug.yaml
   # developer: !include common/developer.yaml
+
+script:
+  - id: !extend network_prepare_restart
+    then:
+      # A network change must not interrupt an XMOS firmware write.
+      - wait_until:
+          not: memory_flasher.in_progress
 
 fusb302b:
   id: pd_fusb302b
@@ -124,6 +132,7 @@ status_led:
 satellite1:
   id: satellite1_id
   spi_id: spi_0
+  spi_drive_strength: ${satellite1_spi_drive_strength}
   cs_pin: GPIO10
   data_rate: 8000000
   spi_mode: MODE3
