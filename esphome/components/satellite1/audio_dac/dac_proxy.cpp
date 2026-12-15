@@ -79,6 +79,13 @@ void DACProxy::setup() {
   }
   this->update_volume_target_();
   this->setup_was_called_ = true;
+#ifdef USE_SATELLITE1_SPEAKER_EQ
+  auto update_eq_output = [this]() {
+    this->parent_->get_speaker_eq()->set_active_outputs(this->output_active(SPEAKER), this->output_active(LINE_OUT));
+  };
+  this->add_on_output_change_callback(update_eq_output);
+  update_eq_output();
+#endif
   this->parent_->add_on_audio_availability_callback([this]() { this->refresh_output(); });
   this->refresh_output();
   this->defer([this]() {
