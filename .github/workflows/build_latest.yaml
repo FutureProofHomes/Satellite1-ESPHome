@@ -23,7 +23,7 @@ jobs:
       esphome-version: ${{ steps.resolve.outputs.esphome_version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Read ESPHome version from requirements.txt
         id: resolve
@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4.1.8
+        uses: actions/download-artifact@v8
         with:
           path: files
 
