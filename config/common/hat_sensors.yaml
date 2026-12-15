@@ -16,6 +16,7 @@ sensor:
         - offset: ${humidity_offset}
         - lambda: "return x + id(humidity_offset_ui).state;"
   - platform: wifi_signal
+    id: wifi_signal_strength
     name: "Wi-Fi Signal Strength"
     entity_category: "diagnostic"
     update_interval: 60s

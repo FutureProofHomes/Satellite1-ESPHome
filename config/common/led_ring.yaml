@@ -467,7 +467,7 @@ light:
             index = (index + 1);
 
 script:
-  # Master script controlling the LEDs, based on different conditions : initialization in progress, wifi and api connected and voice assistant phase.
+  # Master script controlling LEDs from initialization, network/API readiness and voice assistant phase.
   # For the sake of simplicity and re-usability, the script calls child scripts defined below.
   # This script will be called every time one of these conditions is changing.
   - id: control_leds
@@ -483,7 +483,7 @@ script:
             id(control_leds_improv_ble_state).execute();
           } else if (id(init_in_progress)) {
             id(control_leds_init_state).execute();
-          } else if (!id(wifi_id).is_connected() || !id(api_id).is_connected()){
+          } else if (!id(network_controller).ready() || !id(api_id).is_connected()){
             id(control_leds_no_ha_connection_state).execute();
           } else if (id(volume_buttons_touched)) {
             id(control_leds_volume_buttons_touched).execute();
@@ -532,12 +532,12 @@ script:
           effect: "Twinkle"
 
   # Script executed during initialization
-  # Blue Twinkle if Wifi is connected, Else solid warm white
+  # Blue Twinkle when either network interface is ready, otherwise solid warm white.
   - id: control_leds_init_state
     then:
       - if:
           condition:
-            wifi.connected:
+            lambda: return id(network_controller).ready();
           then:
             - light.turn_on:
                 brightness: 66%

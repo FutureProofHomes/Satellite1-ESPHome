@@ -219,6 +219,13 @@ class Satellite1 : public Component,
   }
 
   void set_xmos_rst_pin(GPIOPin *xmos_rst_pin) { this->xmos_rst_pin_ = xmos_rst_pin; }
+#ifdef USE_ESP32
+  void set_spi_drive_strength(uint8_t clk_pin, uint8_t mosi_pin, uint8_t strength) {
+    this->spi_clk_pin_ = clk_pin;
+    this->spi_mosi_pin_ = mosi_pin;
+    this->spi_drive_strength_ = strength;
+  }
+#endif
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
@@ -226,6 +233,12 @@ class Satellite1 : public Component,
   void xmos_hardware_reset();
 
  protected:
+#ifdef USE_ESP32
+  void apply_spi_drive_strength_();
+  uint8_t spi_clk_pin_{0};
+  uint8_t spi_mosi_pin_{0};
+  int8_t spi_drive_strength_{-1};
+#endif
   TransferResult transfer_result_(uint8_t resource_id, uint8_t command, uint8_t *payload, size_t payload_len,
                                   bool retry, bool require_staged_status);
   void notify_audio_availability_();

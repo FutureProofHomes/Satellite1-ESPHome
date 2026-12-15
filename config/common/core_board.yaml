@@ -1,3 +1,7 @@
+substitutions:
+  # Pad drive for SPI2 SCLK and MOSI, shared by Ethernet, XMOS and its boot flash.
+  satellite1_spi_drive_strength: "0"
+
 esp32:
   board: esp32-s3-devkitc-1
   variant: ESP32S3
