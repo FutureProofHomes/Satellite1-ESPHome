@@ -116,6 +116,11 @@ text_sensor:
       return std::string(status);
   - platform: template
     name: Network Interface
+    id: network_interface
     entity_category: diagnostic
     update_interval: 2s
-    lambda: 'return id(network_controller).ethernet_boot() ? std::string("Ethernet") : std::string("Wi-Fi");'
+    lambda: |-
+      const char *iface = id(network_controller).ethernet_boot() ? "Ethernet" : "Wi-Fi";
+      if (id(network_interface).state == iface)
+        return {};
+      return std::string(iface);
