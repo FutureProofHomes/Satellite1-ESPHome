@@ -30,7 +30,11 @@ esphome:
                 []() { id(network_connection_ready).execute(); },
                 []() { id(control_leds).execute(); },
                 []() { id(improv_ble_in_progress) = false; },
-                []() { id(network_restart).execute(); });
+                []() { id(network_restart).execute(); },
+                []() { id(network_interface).publish_state("Wi-Fi (recovery)"); });
+            // boot() can enter Wi-Fi recovery synchronously and publish before returning.
+            if (!id(network_interface).has_state())
+              id(network_interface).publish_state(id(network_controller).ethernet_boot() ? "Ethernet" : "Wi-Fi");
             id(wifi_signal_strength).set_internal(id(network_controller).ethernet_boot());
 
 esp32_ble:
@@ -116,6 +120,6 @@ text_sensor:
       return std::string(status);
   - platform: template
     name: Network Interface
+    id: network_interface
     entity_category: diagnostic
-    update_interval: 2s
-    lambda: 'return id(network_controller).ethernet_boot() ? std::string("Ethernet") : std::string("Wi-Fi");'
+    update_interval: never

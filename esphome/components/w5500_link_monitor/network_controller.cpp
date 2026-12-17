@@ -13,11 +13,12 @@ static const char *const TAG = "network_switching";
 static constexpr uint32_t WIFI_PROVISIONING_GRACE_MS = 90000;
 
 void NetworkController::boot(void (*on_ready)(), void (*on_disconnected)(), void (*on_ble_disabled)(),
-                             void (*restart)()) {
+                             void (*restart)(), void (*on_wifi_recovery)()) {
   this->on_ready_ = on_ready;
   this->on_disconnected_ = on_disconnected;
   this->on_ble_disabled_ = on_ble_disabled;
   this->restart_ = restart;
+  this->on_wifi_recovery_ = on_wifi_recovery;
   this->monitor_->add_on_link_up_callback([this]() { this->link_up_(); });
   this->monitor_->add_on_link_down_callback([this]() { this->link_down_(); });
   this->ethernet_boot_ = this->state_->boot() && this->state_->ethernet_boot();
@@ -201,6 +202,8 @@ void NetworkController::fallback_(bool cable_removed) {
   this->monitor_->stop();
   ESP_LOGW(TAG, "Cannot persist Ethernet fallback; starting Wi-Fi without restarting");
   this->start_wifi_();
+  if (this->on_wifi_recovery_ != nullptr)
+    this->on_wifi_recovery_();
 }
 
 void NetworkController::retry_ethernet() {
