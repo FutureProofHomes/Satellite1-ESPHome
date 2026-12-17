@@ -12,7 +12,8 @@ class NetworkController final : public Component {
   void set_ethernet(ethernet::EthernetComponent *ethernet) { this->ethernet_ = ethernet; }
   void set_ethernet_timeout(uint32_t timeout) { this->ethernet_timeout_ = timeout; }
 
-  void boot(void (*on_ready)(), void (*on_disconnected)(), void (*on_ble_disabled)(), void (*restart)());
+  void boot(void (*on_ready)(), void (*on_disconnected)(), void (*on_ble_disabled)(), void (*restart)(),
+            void (*on_wifi_recovery)() = nullptr);
   void loop() override;
   void wifi_connected();
   void wifi_disconnected();
@@ -44,6 +45,7 @@ class NetworkController final : public Component {
   void (*on_disconnected_)(){nullptr};
   void (*on_ble_disabled_)(){nullptr};
   void (*restart_)(){nullptr};
+  void (*on_wifi_recovery_)(){nullptr};
   uint32_t ethernet_timeout_{30000};
   uint32_t last_network_check_{0};
   WifiPhase wifi_phase_{WifiPhase::IDLE};
