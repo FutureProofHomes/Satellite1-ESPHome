@@ -39,12 +39,15 @@ if [ "${_SBE_WORKER:-}" != 1 ]; then
     esac
 
     # Find the repo root: this file's own location first, then git, then the
-    # current directory. `command` skips aliases/functions (e.g. a cd wrapper),
-    # and CDPATH or a chpwd hook can't leak into the captured path.
+    # current directory. Git and pwd already return absolute paths. Resolve
+    # relative paths in sh to avoid caller hooks and zsh's external `command cd`.
     _sbe_root=""
     for _sbe_dir in "$_sbe_self_dir" "$(command git rev-parse --show-toplevel 2>/dev/null)" "$(command pwd)"; do
         if [ -n "$_sbe_dir" ] && [ -f "$_sbe_dir/scripts/setup_build_env.sh" ]; then
-            _sbe_root=$(CDPATH='' command cd -P -- "$_sbe_dir" >/dev/null 2>&1 && command pwd -P)
+            case "$_sbe_dir" in
+                /*) _sbe_root="$_sbe_dir" ;;
+                *) _sbe_root=$(command sh -c 'unset CDPATH; cd -P -- "$1" && pwd -P' sh "$_sbe_dir" 2>/dev/null) ;;
+            esac
             [ -n "$_sbe_root" ] && break
         fi
     done
