@@ -1,101 +1,58 @@
 #pragma once
 
-#include "esphome/core/component.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
-#include "esphome/components/button/button.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include <functional>
 
 namespace esphome {
 namespace satellite1_radar {
 
-struct DeviceClassMeta {
-  uint8_t distance{0};
-  uint8_t illuminance{0};
-  uint8_t occupancy{0};
-  uint8_t motion{0};
+/// Entities of both radar models, created at code generation.
+/// The parent hides all of them once detection completes; each handler then shows the ones it uses.
+struct RadarEntities {
+  static constexpr size_t NUM_ZONES = 3;
+
+  // Common
+  binary_sensor::BinarySensor *presence{nullptr};
+  text_sensor::TextSensor *firmware{nullptr};
+  text_sensor::TextSensor *target_state{nullptr};
+  button::Button *factory_reset{nullptr};
+  button::Button *restart{nullptr};
+
+  // LD2410
+  sensor::Sensor *moving_distance{nullptr};
+  sensor::Sensor *still_distance{nullptr};
+  sensor::Sensor *moving_energy{nullptr};
+  sensor::Sensor *still_energy{nullptr};
+  sensor::Sensor *detection_distance{nullptr};
+  sensor::Sensor *illuminance{nullptr};
+  button::Button *query_params{nullptr};
+
+  // LD2450
+  sensor::Sensor *target_count{nullptr};
+  sensor::Sensor *still_target_count{nullptr};
+  sensor::Sensor *moving_target_count{nullptr};
+  text_sensor::TextSensor *zone_state[NUM_ZONES]{};
 };
 
-struct UnitMeta {
-  uint8_t centimeter{0};
-  uint8_t percent{0};
-};
-
-struct IconMeta {
-  uint8_t radar{0};
-  uint8_t chip{0};
-  uint8_t signal{0};
-  uint8_t motion_sensor{0};
-  uint8_t account_multiple{0};
-  uint8_t account{0};
-  uint8_t account_arrow_right{0};
-  uint8_t tune_vertical{0};
-  uint8_t factory{0};
-  uint8_t restart{0};
-  uint8_t database_refresh{0};
-};
-
-inline uint32_t pack_entity_fields(uint8_t device_class_idx, uint8_t uom_idx, uint8_t icon_idx, bool internal,
-                                   bool disabled_by_default, EntityCategory entity_category) {
-  return (static_cast<uint32_t>(device_class_idx) << ENTITY_FIELD_DC_SHIFT) |
-         (static_cast<uint32_t>(uom_idx) << ENTITY_FIELD_UOM_SHIFT) |
-         (static_cast<uint32_t>(icon_idx) << ENTITY_FIELD_ICON_SHIFT) |
-         (static_cast<uint32_t>(internal) << ENTITY_FIELD_INTERNAL_SHIFT) |
-         (static_cast<uint32_t>(disabled_by_default) << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT) |
-         (static_cast<uint32_t>(entity_category) << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT);
+/// Shows a built-in entity and returns it, or returns nullptr when it was not created.
+template<typename T> T *use_radar_entity(T *entity) {
+  if (entity != nullptr)
+    entity->set_internal(false);
+  return entity;
 }
 
-class Satellite1RadarDynamicSensor : public sensor::Sensor {
- public:
-  void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
-                         bool disabled_by_default = false, uint8_t device_class_idx = 0, uint8_t uom_idx = 0,
-                         uint8_t icon_idx = 0, bool has_state_class = false,
-                         sensor::StateClass state_class = sensor::STATE_CLASS_NONE, int8_t accuracy_decimals = -1) {
-    this->configure_entity_(
-        name, 0, pack_entity_fields(device_class_idx, uom_idx, icon_idx, false, disabled_by_default, entity_category));
-    if (has_state_class)
-      this->set_state_class(state_class);
-    if (accuracy_decimals >= 0)
-      this->set_accuracy_decimals(accuracy_decimals);
-  }
-};
+/// Hides a built-in entity the detected radar does not use. Must run before setup completes.
+inline void hide_radar_entity(EntityBase *entity) {
+  if (entity != nullptr)
+    entity->set_internal(true);
+}
 
-class Satellite1RadarDynamicBinarySensor : public binary_sensor::BinarySensor {
+class Satellite1RadarTunerSwitch : public switch_::Switch {
  public:
-  void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
-                         bool disabled_by_default = false, uint8_t device_class_idx = 0, uint8_t icon_idx = 0) {
-    this->configure_entity_(
-        name, 0, pack_entity_fields(device_class_idx, 0, icon_idx, false, disabled_by_default, entity_category));
-  }
-};
-
-class Satellite1RadarDynamicTextSensor : public text_sensor::TextSensor {
- public:
-  void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
-                         bool disabled_by_default = false, uint8_t icon_idx = 0) {
-    this->configure_entity_(name, 0, pack_entity_fields(0, 0, icon_idx, false, disabled_by_default, entity_category));
-  }
-};
-
-class Satellite1RadarSwitch : public switch_::Switch, public Component {
- public:
-  void setup() override {}
-  void dump_config() override {}
-
- protected:
-  void write_state(bool state) override { this->publish_state(state); }
-};
-
-class Satellite1RadarTunerSwitch : public switch_::Switch, public Component {
- public:
-  void setup() override {}
-  void dump_config() override {}
-  void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
-                         bool disabled_by_default = false, uint8_t icon_idx = 0) {
-    this->configure_entity_(name, 0, pack_entity_fields(0, 0, icon_idx, false, disabled_by_default, entity_category));
-  }
   void set_write_callback(std::function<void(bool)> callback) { write_callback_ = std::move(callback); }
 
  protected:
@@ -103,15 +60,7 @@ class Satellite1RadarTunerSwitch : public switch_::Switch, public Component {
   std::function<void(bool)> write_callback_{};
 };
 
-class Satellite1RadarButton : public button::Button, public Component {
- public:
-  void setup() override {}
-  void dump_config() override {}
-  void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
-                         bool disabled_by_default = false, uint8_t icon_idx = 0) {
-    this->configure_entity_(name, 0, pack_entity_fields(0, 0, icon_idx, false, disabled_by_default, entity_category));
-  }
-
+class Satellite1RadarButton : public button::Button {
  protected:
   void press_action() override {}
 };

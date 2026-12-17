@@ -1,6 +1,5 @@
 #include "ld2410_handler.h"
 
-#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -31,108 +30,23 @@ void LD2410Handler::setup() {
   query_params();
 }
 
-void LD2410Handler::create_and_register_entities() {
-  if (this->presence_sensor == nullptr) {
-    this->runtime_presence_binary_sensor_.reset(new Satellite1RadarDynamicBinarySensor());
-    this->runtime_presence_binary_sensor_->configure_dynamic("Room Presence", ENTITY_CATEGORY_NONE, false,
-                                                             this->device_class_meta_.occupancy);
-    App.register_binary_sensor(this->runtime_presence_binary_sensor_.get());
-    this->presence_sensor = this->runtime_presence_binary_sensor_.get();
-  }
+void LD2410Handler::bind_entities(const RadarEntities &entities) {
+  this->presence_sensor = use_radar_entity(entities.presence);
+  this->version_text_sensor = use_radar_entity(entities.firmware);
+  this->target_state_text_sensor = use_radar_entity(entities.target_state);
+  this->moving_distance = use_radar_entity(entities.moving_distance);
+  this->still_distance = use_radar_entity(entities.still_distance);
+  this->moving_energy = use_radar_entity(entities.moving_energy);
+  this->still_energy = use_radar_entity(entities.still_energy);
+  this->detection_distance = use_radar_entity(entities.detection_distance);
+  this->light_sensor = use_radar_entity(entities.illuminance);
 
-  if (this->version_text_sensor == nullptr) {
-    this->runtime_radar_firmware_text_sensor_.reset(new Satellite1RadarDynamicTextSensor());
-    this->runtime_radar_firmware_text_sensor_->configure_dynamic("Radar Firmware", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                                 this->icon_meta_.chip);
-    App.register_text_sensor(this->runtime_radar_firmware_text_sensor_.get());
-    this->version_text_sensor = this->runtime_radar_firmware_text_sensor_.get();
-  }
-
-  if (this->target_state_text_sensor == nullptr) {
-    this->runtime_target_state_text_sensor_.reset(new Satellite1RadarDynamicTextSensor());
-    this->runtime_target_state_text_sensor_->configure_dynamic("Radar Target", ENTITY_CATEGORY_NONE, false,
-                                                               this->icon_meta_.motion_sensor);
-    App.register_text_sensor(this->runtime_target_state_text_sensor_.get());
-    this->target_state_text_sensor = this->runtime_target_state_text_sensor_.get();
-  }
-
-  if (this->moving_distance == nullptr) {
-    this->runtime_moving_distance_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_moving_distance_sensor_->configure_dynamic(
-        "Radar Moving Distance", ENTITY_CATEGORY_NONE, false, this->device_class_meta_.distance,
-        this->unit_meta_.centimeter, 0, true, sensor::STATE_CLASS_MEASUREMENT, 0);
-    App.register_sensor(this->runtime_moving_distance_sensor_.get());
-    this->moving_distance = this->runtime_moving_distance_sensor_.get();
-  }
-
-  if (this->still_distance == nullptr) {
-    this->runtime_still_distance_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_still_distance_sensor_->configure_dynamic(
-        "Radar Still Distance", ENTITY_CATEGORY_NONE, false, this->device_class_meta_.distance,
-        this->unit_meta_.centimeter, 0, true, sensor::STATE_CLASS_MEASUREMENT, 0);
-    App.register_sensor(this->runtime_still_distance_sensor_.get());
-    this->still_distance = this->runtime_still_distance_sensor_.get();
-  }
-
-  if (this->moving_energy == nullptr) {
-    this->runtime_moving_energy_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_moving_energy_sensor_->configure_dynamic("Radar Moving Energy", ENTITY_CATEGORY_DIAGNOSTIC, true, 0,
-                                                           this->unit_meta_.percent, this->icon_meta_.signal, true,
-                                                           sensor::STATE_CLASS_MEASUREMENT, 0);
-    App.register_sensor(this->runtime_moving_energy_sensor_.get());
-    this->moving_energy = this->runtime_moving_energy_sensor_.get();
-  }
-
-  if (this->still_energy == nullptr) {
-    this->runtime_still_energy_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_still_energy_sensor_->configure_dynamic("Radar Still Energy", ENTITY_CATEGORY_DIAGNOSTIC, true, 0,
-                                                          this->unit_meta_.percent, this->icon_meta_.signal, true,
-                                                          sensor::STATE_CLASS_MEASUREMENT, 0);
-    App.register_sensor(this->runtime_still_energy_sensor_.get());
-    this->still_energy = this->runtime_still_energy_sensor_.get();
-  }
-
-  if (this->detection_distance == nullptr) {
-    this->runtime_detection_distance_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_detection_distance_sensor_->configure_dynamic(
-        "Radar Detection Distance", ENTITY_CATEGORY_DIAGNOSTIC, true, this->device_class_meta_.distance,
-        this->unit_meta_.centimeter, 0, true, sensor::STATE_CLASS_MEASUREMENT, 0);
-    App.register_sensor(this->runtime_detection_distance_sensor_.get());
-    this->detection_distance = this->runtime_detection_distance_sensor_.get();
-  }
-
-  if (this->light_sensor == nullptr) {
-    this->runtime_light_sensor_.reset(new Satellite1RadarDynamicSensor());
-    this->runtime_light_sensor_->configure_dynamic("Radar Illuminance", ENTITY_CATEGORY_DIAGNOSTIC, true,
-                                                   this->device_class_meta_.illuminance, 0, 0, true,
-                                                   sensor::STATE_CLASS_MEASUREMENT);
-    App.register_sensor(this->runtime_light_sensor_.get());
-    this->light_sensor = this->runtime_light_sensor_.get();
-  }
-
-  if (this->runtime_factory_reset_button_ == nullptr) {
-    this->runtime_factory_reset_button_.reset(new Satellite1RadarButton());
-    this->runtime_factory_reset_button_->configure_dynamic("Radar Factory Reset", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                           this->icon_meta_.factory);
-    this->runtime_factory_reset_button_->add_on_press_callback([this]() { this->factory_reset(); });
-    App.register_button(this->runtime_factory_reset_button_.get());
-  }
-
-  if (this->runtime_restart_button_ == nullptr) {
-    this->runtime_restart_button_.reset(new Satellite1RadarButton());
-    this->runtime_restart_button_->configure_dynamic("Radar Restart", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                     this->icon_meta_.restart);
-    this->runtime_restart_button_->add_on_press_callback([this]() { this->restart(); });
-    App.register_button(this->runtime_restart_button_.get());
-  }
-
-  if (this->runtime_query_params_button_ == nullptr) {
-    this->runtime_query_params_button_.reset(new Satellite1RadarButton());
-    this->runtime_query_params_button_->configure_dynamic("Radar Update Sensors", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                          this->icon_meta_.database_refresh);
-    this->runtime_query_params_button_->add_on_press_callback([this]() { this->query_params(); });
-    App.register_button(this->runtime_query_params_button_.get());
-  }
+  if (use_radar_entity(entities.factory_reset) != nullptr)
+    entities.factory_reset->add_on_press_callback([this]() { this->factory_reset(); });
+  if (use_radar_entity(entities.restart) != nullptr)
+    entities.restart->add_on_press_callback([this]() { this->restart(); });
+  if (use_radar_entity(entities.query_params) != nullptr)
+    entities.query_params->add_on_press_callback([this]() { this->query_params(); });
 }
 
 void LD2410Handler::loop() {
