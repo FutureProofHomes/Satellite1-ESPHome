@@ -63,10 +63,8 @@ class LD2450Handler {
   // Common entities (published by parent, stored as references)
   binary_sensor::BinarySensor *presence_sensor{nullptr};
 
-  void set_device_class_indices(const DeviceClassMeta &meta) { this->device_class_meta_ = meta; }
-  void set_unit_indices(const UnitMeta &meta) { this->unit_meta_ = meta; }
-  void set_icon_indices(const IconMeta &meta) { this->icon_meta_ = meta; }
-  void create_and_register_entities();
+  /// Shows and takes the built-in entities this radar uses.
+  void bind_entities(const RadarEntities &entities);
 
   void setup();
   void loop();
@@ -205,19 +203,7 @@ class LD2450Handler {
   float target_speed_cm_s_[NUM_TARGETS]{};
   float target_distance_cm_[NUM_TARGETS]{};
   bool target_valid_[NUM_TARGETS]{};
-  DeviceClassMeta device_class_meta_{};
-  UnitMeta unit_meta_{};
-  IconMeta icon_meta_{};
 
-  std::unique_ptr<Satellite1RadarDynamicBinarySensor> runtime_presence_binary_sensor_{};
-  std::unique_ptr<Satellite1RadarDynamicTextSensor> runtime_radar_firmware_text_sensor_{};
-  std::unique_ptr<Satellite1RadarDynamicTextSensor> runtime_target_state_text_sensor_{};
-  std::unique_ptr<Satellite1RadarDynamicTextSensor> runtime_zone_state_text_sensor_[NUM_ZONES]{};
-  std::unique_ptr<Satellite1RadarDynamicSensor> runtime_target_count_sensor_{};
-  std::unique_ptr<Satellite1RadarDynamicSensor> runtime_still_target_count_sensor_{};
-  std::unique_ptr<Satellite1RadarDynamicSensor> runtime_moving_target_count_sensor_{};
-  std::unique_ptr<Satellite1RadarButton> runtime_factory_reset_button_{};
-  std::unique_ptr<Satellite1RadarButton> runtime_restart_button_{};
 };
 
 }  // namespace satellite1_radar
