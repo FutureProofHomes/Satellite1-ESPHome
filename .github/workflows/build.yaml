@@ -79,7 +79,7 @@ jobs:
         file: ${{ fromJson(needs.prepare.outputs.files) }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
       
@@ -125,7 +125,7 @@ jobs:
           echo "basename=$(basename ${{ matrix.file }})" >> $GITHUB_OUTPUT
       
       - name: Upload artifact
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ format('{0}-{1}', steps.artifact_name.outputs.basename, steps.esphome-build.outputs.name) || steps.esphome-build.outputs.original-name }}
           path: output
@@ -139,7 +139,7 @@ jobs:
     if: inputs.combined-name != ''
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4.3.0
+        uses: actions/download-artifact@v8
         with:
           path: files
           pattern: ${{ needs.prepare.outputs.artifact-prefix }}-*
@@ -173,7 +173,7 @@ jobs:
           jq -s '(.[0] | del(.builds)) + {"builds": (reduce .[].builds as $b ([]; . + $b))}' files/*/$version/manifest.json > output/$version/manifest.json
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.combined-name }}
           path: output
