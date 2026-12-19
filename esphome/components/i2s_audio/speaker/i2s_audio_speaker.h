@@ -89,26 +89,14 @@ class I2SAudioSpeaker : public I2SAudioOut, public speaker::Speaker, public Comp
   void update_software_volume_();
 
 #ifdef USE_AUDIO_DAC
-  // ESPHome 2026.11 replaced speaker::Speaker::audio_dac_ (single pointer) with audio_dacs_ (list).
-  // These helpers hide the difference so the component builds against both APIs.
   bool has_any_audio_dac_() const {
-#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
     return !this->audio_dacs_.empty();
-#else
-    return this->audio_dac_ != nullptr;
-#endif
   }
 
   template<typename F> void for_each_audio_dac_(F &&f) {
-#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
     for (auto *audio_dac : this->audio_dacs_) {
       f(audio_dac);
     }
-#else
-    if (this->audio_dac_ != nullptr) {
-      f(this->audio_dac_);
-    }
-#endif
   }
 #endif
 
