@@ -1,4 +1,4 @@
-esphome==2026.10.2
+esphome==2026.11.3
 setuptools
 yamllint
 pre-commit
