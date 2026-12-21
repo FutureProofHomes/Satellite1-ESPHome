@@ -10,25 +10,19 @@ packages:
   # This is an inline package to prefix the on_client_connected with the wait_until action
   # It must appear before the actual package so it becomes the original config and the
   # on_client_connected list from the package config is appended onto this one.
-  va_connected_wait_for_ble_and_flasher:
+  va_connected_wait_for_network_and_flasher:
     voice_assistant:
       on_client_connected:
         - wait_until:
-            not: ble.enabled
+            lambda: return id(network_controller).ready();
         - wait_until:
             not: memory_flasher.in_progress
         - delay: 2s
 
-    wifi:
-      on_disconnect:
-        - ble.enable:
-      on_connect:
-        - delay: 5s  # Gives time for improv results to be transmitted
-        - ble.disable:
-        - wait_until:
-            not: ble.enabled
-        - delay: 1s  # Allow BLE allocations to be released before starting TLS.
-        - component.update: update_http_request
+    script:
+      - id: !extend network_connection_ready
+        then:
+          - component.update: update_http_request
 
   home-assistant-voice: !include satellite1.base.yaml
 
@@ -36,18 +30,6 @@ esphome:
   project:
     name: ${company_name}.${project_name}
     version: ${esp32_fw_version}
-
-improv_ble:
-  authorizer: btn_action
-  on_start:
-    - lambda: id(improv_ble_in_progress) = true;
-    - script.execute: control_leds
-  on_provisioned:
-    - lambda: id(improv_ble_in_progress) = false;
-    - script.execute: control_leds
-  on_stop:
-    - lambda: id(improv_ble_in_progress) = false;
-    - script.execute: control_leds
 
 ota:
   - platform: http_request
@@ -82,6 +64,7 @@ external_components:
       type: local
       path: ../esphome/components
     components:
+      - ethernet
       - fusb302b
       - i2s_audio
       - ltr_als_ps
@@ -90,6 +73,7 @@ external_components:
       - satellite1_radar
       - speaker_source
       - tas2780
+      - w5500_link_monitor
 
 logger:
   deassert_rts_dtr: true

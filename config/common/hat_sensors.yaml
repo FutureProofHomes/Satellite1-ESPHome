@@ -9,13 +9,16 @@ sensor:
       filters:
         - offset: ${temp_offset}
         - lambda: "return x + id(temp_offset_ui).state;"
+        - delta: 0.5        # only publish if changed by >= 0.5 °C
     humidity:
       name: Humidity
       id: humidity_sensor
       filters:
         - offset: ${humidity_offset}
         - lambda: "return x + id(humidity_offset_ui).state;"
+        - delta: 1.0        # only publish if changed by >= 1 %
   - platform: wifi_signal
+    id: wifi_signal_strength
     name: "Wi-Fi Signal Strength"
     entity_category: "diagnostic"
     update_interval: 60s
@@ -32,6 +35,7 @@ sensor:
         - multiply: !lambda |-
             const float factor = id(ambient_light_calibration_factor).state;
             return std::isfinite(factor) && factor >= 0.1f && factor <= 5.0f ? factor : 1.0f;
+        - delta: 1.0        # only publish if changed by >= 1 LUX
 
 number:
   - platform: template

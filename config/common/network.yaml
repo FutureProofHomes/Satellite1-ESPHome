@@ -1,0 +1,125 @@
+substitutions:
+  ethernet_connect_timeout: 30s
+
+packages:
+  wifi_provisioning: !include wifi_improv.yaml
+
+esp32:
+  framework:
+    sdkconfig_options:
+      # Shared by Ethernet and Wi-Fi, separate from the W5500's 16 KiB RX ring.
+      # SACK helps TCP recover from loss when bursts outpace that ring.
+      CONFIG_LWIP_TCP_WND_DEFAULT: "65536"
+      CONFIG_LWIP_TCP_SACK_OUT: "y"
+
+network:
+  priority:
+    - ethernet
+    - wifi
+
+esphome:
+  on_boot:
+    - priority: 205
+      then:
+        - lambda: |-
+            // Probe after W5500 reset, before Ethernet takes ownership or the API lists entities.
+            const bool w5500_detected = id(link_monitor).probe_chip();
+            id(retry_ethernet_button).set_internal(!w5500_detected);
+            id(network_selection_status).set_internal(!w5500_detected);
+            id(network_controller).boot(
+                []() { id(network_connection_ready).execute(); },
+                []() { id(control_leds).execute(); },
+                []() { id(improv_ble_in_progress) = false; },
+                []() { id(network_restart).execute(); },
+                []() { id(network_interface).publish_state("Wi-Fi (recovery)"); });
+            // boot() can enter Wi-Fi recovery synchronously and publish before returning.
+            if (!id(network_interface).has_state())
+              id(network_interface).publish_state(id(network_controller).ethernet_boot() ? "Ethernet" : "Wi-Fi");
+            id(wifi_signal_strength).set_internal(id(network_controller).ethernet_boot());
+
+esp32_ble:
+  enable_on_boot: false
+
+wifi:
+  enable_on_boot: false
+  reboot_timeout: 0s
+  on_connect:
+    - lambda: id(network_controller).wifi_connected();
+  on_disconnect:
+    - lambda: id(network_controller).wifi_disconnected();
+
+api:
+  reboot_timeout: 0s
+
+ethernet:
+  id: ethernet_id
+  enable_on_boot: false
+  type: W5500
+  spi_id: spi_0
+  spi_mode: 3
+  cs_pin:
+    number: GPIO3
+    ignore_strapping_warning: true
+  interrupt_pin: GPIO38
+  reset_pin: GPIO2
+  on_connect:
+    - lambda: id(network_controller).ethernet_connected();
+  on_disconnect:
+    - lambda: id(network_controller).ethernet_disconnected();
+
+w5500_link_monitor:
+  id: link_monitor
+  state_id: network_state
+  controller_id: network_controller
+  ethernet_id: ethernet_id
+  ethernet_timeout: ${ethernet_connect_timeout}
+  update_interval: 2s
+
+script:
+  - id: network_connection_ready
+    mode: restart
+    then:
+      - script.execute: control_leds
+
+  - id: network_restart
+    mode: single
+    then:
+      - script.execute: network_prepare_restart
+      - script.wait: network_prepare_restart
+      - button.press: network_restart_button
+
+  - id: network_prepare_restart
+    mode: single
+    then:
+      # Products extend this guard for operations that must survive until completion.
+      - lambda: return;
+
+button:
+  - platform: restart
+    id: network_restart_button
+    internal: true
+  - platform: template
+    id: retry_ethernet_button
+    name: Restart to Try Ethernet
+    internal: true
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(network_controller).retry_ethernet();
+
+text_sensor:
+  - platform: template
+    name: Network Status
+    id: network_selection_status
+    internal: true
+    entity_category: diagnostic
+    update_interval: 2s
+    lambda: |-
+      const char *status = id(network_state).status();
+      if (id(network_selection_status).state == status)
+        return {};
+      return std::string(status);
+  - platform: template
+    name: Network Interface
+    id: network_interface
+    entity_category: diagnostic
+    update_interval: never
