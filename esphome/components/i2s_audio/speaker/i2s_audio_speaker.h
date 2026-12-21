@@ -89,9 +89,7 @@ class I2SAudioSpeaker : public I2SAudioOut, public speaker::Speaker, public Comp
   void update_software_volume_();
 
 #ifdef USE_AUDIO_DAC
-  bool has_any_audio_dac_() const {
-    return !this->audio_dacs_.empty();
-  }
+  bool has_any_audio_dac_() const { return !this->audio_dacs_.empty(); }
 
   template<typename F> void for_each_audio_dac_(F &&f) {
     for (auto *audio_dac : this->audio_dacs_) {
