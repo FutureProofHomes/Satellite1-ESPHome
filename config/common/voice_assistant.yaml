@@ -291,3 +291,21 @@ select:
           id(okay_nabu).set_probability_cutoff(143);    // 0.56 -> 0.751 FAPH on DipCo
           id(hey_jarvis).set_probability_cutoff(212);   // 0.83 -> 1.502 FAPH on DipCo
         }
+
+number:
+  # Gain on the audio streamed to Home Assistant after the wake word (XMOS channel 0).
+  # 1 keeps the previous behavior; raise it if requests arrive too quiet for speech-to-text.
+  - platform: template
+    name: Voice Mic Gain
+    id: voice_mic_gain
+    icon: mdi:microphone-plus
+    entity_category: config
+    mode: slider
+    min_value: 1
+    max_value: 8
+    step: 1
+    initial_value: 1
+    restore_value: true
+    optimistic: true
+    on_value:
+      - lambda: id(va_microphone_source)->set_gain_factor(static_cast<int32_t>(x));
