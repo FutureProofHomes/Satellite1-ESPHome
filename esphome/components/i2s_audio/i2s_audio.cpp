@@ -11,8 +11,15 @@ namespace i2s_audio {
 
 static const char *const TAG = "i2s_audio";
 
-#if defined(USE_ESP_IDF) && (ESP_IDF_VERSION_MAJOR >= 5)
-static const uint8_t I2S_NUM_MAX = SOC_I2S_NUM;  // because IDF 5+ took this away :(
+// Number of I2S controllers. ESP-IDF 5 no longer offers I2S_NUM_MAX and ESP-IDF 6 no longer offers SOC_I2S_NUM.
+#if defined(SOC_I2S_NUM)
+static constexpr int I2S_PORT_COUNT = SOC_I2S_NUM;
+#elif defined(USE_ESP32_VARIANT_ESP32P4)
+static constexpr int I2S_PORT_COUNT = 3;
+#elif defined(USE_ESP32_VARIANT_ESP32) || defined(USE_ESP32_VARIANT_ESP32S3)
+static constexpr int I2S_PORT_COUNT = 2;
+#else
+static constexpr int I2S_PORT_COUNT = 1;
 #endif
 
 static const size_t DMA_BUFFERS_COUNT = 4;
@@ -31,16 +38,15 @@ void I2SAudioBase::dump_i2s_settings() const {
 }
 
 void I2SPortComponent::setup() {
-  static i2s_port_t next_port_num = I2S_NUM_0;
+  static int next_port_num = 0;
 
-  if (next_port_num >= I2S_NUM_MAX) {
+  if (next_port_num >= I2S_PORT_COUNT) {
     ESP_LOGE(TAG, "Too many I2S Audio components!");
     this->mark_failed();
     return;
   }
 
-  this->port_ = next_port_num;
-  next_port_num = (i2s_port_t) (next_port_num + 1);
+  this->port_ = static_cast<I2SPortNum>(next_port_num++);
 
   ESP_LOGCONFIG(TAG, "Setting up I2S Audio...");
 }
@@ -49,7 +55,7 @@ void I2SPortComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "I2SController:");
   ESP_LOGCONFIG(TAG, "  role: %s", this->i2s_role_ == I2S_ROLE_MASTER ? "primary" : "secondary");
   ESP_LOGCONFIG(TAG, "  AccessMode: %s", this->access_mode_ == I2SAccessMode::DUPLEX ? "duplex" : "exclusive");
-  ESP_LOGCONFIG(TAG, "  Port: %d", this->get_port());
+  ESP_LOGCONFIG(TAG, "  Port: %d", static_cast<int>(this->get_port()));
   if (this->audio_in_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Reader registered.");
   }

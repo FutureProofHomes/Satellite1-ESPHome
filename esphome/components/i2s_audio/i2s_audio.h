@@ -6,11 +6,20 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/defines.h"
 #include <driver/i2s_std.h>
+#include <esp_idf_version.h>
+#include <soc/soc_caps.h>
 
 #include <functional>
 
 namespace esphome {
 namespace i2s_audio {
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+// ESP-IDF 6 dropped i2s_port_t; the I2S driver takes a plain controller index.
+using I2SPortNum = int;
+#else
+using I2SPortNum = i2s_port_t;
+#endif
 
 enum class I2SAccessMode : uint8_t { EXCLUSIVE, DUPLEX };
 class I2SAccess {
@@ -125,7 +134,7 @@ class I2SPortComponent : public Component {
   bool try_lock() { return this->lock_.try_lock(); }
   void unlock() { this->lock_.unlock(); }
 
-  i2s_port_t get_port() const { return this->port_; }
+  I2SPortNum get_port() const { return this->port_; }
 
   void set_audio_in(I2SAudioIn *comp_in) { this->audio_in_ = comp_in; }
   void set_audio_out(I2SAudioOut *comp_out) { this->audio_out_ = comp_out; }
@@ -164,7 +173,7 @@ class I2SPortComponent : public Component {
   int din_pin_{I2S_GPIO_UNUSED};
 
   int lrclk_pin_;
-  i2s_port_t port_{};
+  I2SPortNum port_{};
   size_t dma_buffer_length_{240};
   uint8_t dma_buffer_count_{4};
 
