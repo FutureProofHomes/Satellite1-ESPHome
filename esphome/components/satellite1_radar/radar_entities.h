@@ -5,13 +5,15 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/core/helpers.h"
+#include <algorithm>
 #include <functional>
 
 namespace esphome {
 namespace satellite1_radar {
 
 /// Entities of both radar models, created at code generation.
-/// The parent hides all of them once detection completes; each handler then shows the ones it uses.
+/// Each handler marks the ones it uses; the parent hides the rest once detection completes.
 struct RadarEntities {
   static constexpr size_t NUM_ZONES = 3;
 
@@ -36,20 +38,25 @@ struct RadarEntities {
   sensor::Sensor *still_target_count{nullptr};
   sensor::Sensor *moving_target_count{nullptr};
   text_sensor::TextSensor *zone_state[NUM_ZONES]{};
+
+  /// Marks an entity as used by the detected radar and returns it (nullptr when it was not created).
+  template<typename T> T *use(T *entity) {
+    if (entity != nullptr)
+      this->used_.push_back(entity);
+    return entity;
+  }
+
+  /// Hides an entity the detected radar does not use. Used ones keep the `internal` value from YAML.
+  /// Must run before setup completes.
+  void hide_if_unused(EntityBase *entity) const {
+    if (entity != nullptr && std::find(this->used_.begin(), this->used_.end(), entity) == this->used_.end())
+      entity->set_internal(true);
+  }
+
+ protected:
+  static constexpr size_t MAX_ENTITIES = 16 + NUM_ZONES;  // all entities above plus the tuner switch
+  StaticVector<const EntityBase *, MAX_ENTITIES> used_;
 };
-
-/// Shows a built-in entity and returns it, or returns nullptr when it was not created.
-template<typename T> T *use_radar_entity(T *entity) {
-  if (entity != nullptr)
-    entity->set_internal(false);
-  return entity;
-}
-
-/// Hides a built-in entity the detected radar does not use. Must run before setup completes.
-inline void hide_radar_entity(EntityBase *entity) {
-  if (entity != nullptr)
-    entity->set_internal(true);
-}
 
 class Satellite1RadarTunerSwitch : public switch_::Switch {
  public:

@@ -30,22 +30,22 @@ void LD2410Handler::setup() {
   query_params();
 }
 
-void LD2410Handler::bind_entities(const RadarEntities &entities) {
-  this->presence_sensor = use_radar_entity(entities.presence);
-  this->version_text_sensor = use_radar_entity(entities.firmware);
-  this->target_state_text_sensor = use_radar_entity(entities.target_state);
-  this->moving_distance = use_radar_entity(entities.moving_distance);
-  this->still_distance = use_radar_entity(entities.still_distance);
-  this->moving_energy = use_radar_entity(entities.moving_energy);
-  this->still_energy = use_radar_entity(entities.still_energy);
-  this->detection_distance = use_radar_entity(entities.detection_distance);
-  this->light_sensor = use_radar_entity(entities.illuminance);
+void LD2410Handler::bind_entities(RadarEntities &entities) {
+  this->presence_sensor = entities.use(entities.presence);
+  this->version_text_sensor = entities.use(entities.firmware);
+  this->target_state_text_sensor = entities.use(entities.target_state);
+  this->moving_distance = entities.use(entities.moving_distance);
+  this->still_distance = entities.use(entities.still_distance);
+  this->moving_energy = entities.use(entities.moving_energy);
+  this->still_energy = entities.use(entities.still_energy);
+  this->detection_distance = entities.use(entities.detection_distance);
+  this->light_sensor = entities.use(entities.illuminance);
 
-  if (use_radar_entity(entities.factory_reset) != nullptr)
+  if (entities.use(entities.factory_reset) != nullptr)
     entities.factory_reset->add_on_press_callback([this]() { this->factory_reset(); });
-  if (use_radar_entity(entities.restart) != nullptr)
+  if (entities.use(entities.restart) != nullptr)
     entities.restart->add_on_press_callback([this]() { this->restart(); });
-  if (use_radar_entity(entities.query_params) != nullptr)
+  if (entities.use(entities.query_params) != nullptr)
     entities.query_params->add_on_press_callback([this]() { this->query_params(); });
 }
 

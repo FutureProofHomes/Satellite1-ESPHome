@@ -38,27 +38,27 @@ void LD2450Handler::setup() {
   reboot_required_ = false;
 }
 
-void LD2450Handler::bind_entities(const RadarEntities &entities) {
+void LD2450Handler::bind_entities(RadarEntities &entities) {
   static_assert(NUM_ZONES == RadarEntities::NUM_ZONES, "zone entity count must match the handler's zones");
-  this->presence_sensor = use_radar_entity(entities.presence);
-  this->version_text_sensor = use_radar_entity(entities.firmware);
-  this->target_state_text_sensor = use_radar_entity(entities.target_state);
+  this->presence_sensor = entities.use(entities.presence);
+  this->version_text_sensor = entities.use(entities.firmware);
+  this->target_state_text_sensor = entities.use(entities.target_state);
 
   if (config_.multi_target_enabled) {
-    this->target_count = use_radar_entity(entities.target_count);
-    this->still_target_count = use_radar_entity(entities.still_target_count);
-    this->moving_target_count = use_radar_entity(entities.moving_target_count);
+    this->target_count = entities.use(entities.target_count);
+    this->still_target_count = entities.use(entities.still_target_count);
+    this->moving_target_count = entities.use(entities.moving_target_count);
   }
 
   // Zone entities are shown only for zones configured at boot, as before.
   for (size_t i = 0; i < NUM_ZONES; i++) {
     if (this->config_.zones[i].points_count >= 3)
-      this->zone_state[i] = use_radar_entity(entities.zone_state[i]);
+      this->zone_state[i] = entities.use(entities.zone_state[i]);
   }
 
-  if (use_radar_entity(entities.factory_reset) != nullptr)
+  if (entities.use(entities.factory_reset) != nullptr)
     entities.factory_reset->add_on_press_callback([this]() { this->factory_reset(); });
-  if (use_radar_entity(entities.restart) != nullptr)
+  if (entities.use(entities.restart) != nullptr)
     entities.restart->add_on_press_callback([this]() { this->restart(); });
 }
 

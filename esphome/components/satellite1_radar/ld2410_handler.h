@@ -44,8 +44,8 @@ class LD2410Handler {
   // Common entities (references from parent)
   binary_sensor::BinarySensor *presence_sensor{nullptr};
 
-  /// Shows and takes the built-in entities this radar uses.
-  void bind_entities(const RadarEntities &entities);
+  /// Takes the built-in entities this radar uses and marks them as used.
+  void bind_entities(RadarEntities &entities);
 
   void setup();
   void loop();

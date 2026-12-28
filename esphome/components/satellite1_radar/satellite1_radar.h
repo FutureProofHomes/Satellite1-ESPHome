@@ -77,7 +77,7 @@ class Satellite1Radar : public Component, public uart::UARTDevice {
  protected:
   void process_detection_();
   void finalize_detection_(RadarType type);
-  void hide_all_entities_();
+  void hide_unused_entities_();
   void setup_common_entities_();
 
   RadarType detected_type_{RadarType::UNKNOWN};

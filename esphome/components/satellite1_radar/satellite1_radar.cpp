@@ -117,22 +117,22 @@ void Satellite1Radar::process_detection_() {
   }
 }
 
-void Satellite1Radar::hide_all_entities_() {
+void Satellite1Radar::hide_unused_entities_() {
   const RadarEntities &e = this->entities_;
   for (EntityBase *entity : std::initializer_list<EntityBase *>{
            e.presence, e.firmware, e.target_state, e.factory_reset, e.restart, e.moving_distance, e.still_distance,
            e.moving_energy, e.still_energy, e.detection_distance, e.illuminance, e.query_params, e.target_count,
            e.still_target_count, e.moving_target_count, this->tuner_switch_}) {
-    hide_radar_entity(entity);
+    e.hide_if_unused(entity);
   }
   for (text_sensor::TextSensor *zone : e.zone_state)
-    hide_radar_entity(zone);
+    e.hide_if_unused(zone);
 }
 
 void Satellite1Radar::setup_common_entities_() {
   const bool radar_present = (this->detected_type_ == RadarType::LD2410 || this->detected_type_ == RadarType::LD2450);
 
-  if (radar_present && use_radar_entity(this->tuner_switch_) != nullptr) {
+  if (radar_present && this->entities_.use(this->tuner_switch_) != nullptr) {
     this->tuner_switch_->set_write_callback([this](bool state) {
       if (state)
         this->start_tuner();
@@ -147,9 +147,6 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
   this->detected_type_ = type;
   this->detection_complete_ = true;
 
-  // Entities are created for both radar models; show only the ones the detected radar uses.
-  // This runs before setup completes (can_proceed() waits for detection), so the API never lists hidden ones.
-  this->hide_all_entities_();
   this->setup_common_entities_();
 
   if (radar_type_text_sensor_ != nullptr) {
@@ -166,12 +163,6 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
     }
   }
 
-  if (type == RadarType::NONE) {
-    ESP_LOGI(TAG, "No radar detected, disabling loop");
-    this->disable_loop();
-    return;
-  }
-
   if (type == RadarType::LD2410) {
     ld2410_ = std::unique_ptr<LD2410Handler>(new LD2410Handler(*this));
     ld2450_.reset();
@@ -182,7 +173,14 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
     ld2410_.reset();
     ld2450_->setup();
     ld2450_->bind_entities(this->entities_);
+  } else {
+    ESP_LOGI(TAG, "No radar detected, disabling loop");
+    this->disable_loop();
   }
+
+  // Entities are created for both radar models; hide the ones the detected radar does not use.
+  // This runs before setup completes (can_proceed() waits for detection), so the API never lists hidden ones.
+  this->hide_unused_entities_();
 }
 
 void Satellite1Radar::dump_config() {
