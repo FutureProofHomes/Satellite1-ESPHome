@@ -1,8 +1,8 @@
 #include "satellite1_radar.h"
-#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include <cstring>
+#include <initializer_list>
 
 namespace esphome {
 namespace satellite1_radar {
@@ -117,21 +117,29 @@ void Satellite1Radar::process_detection_() {
   }
 }
 
-void Satellite1Radar::create_common_entities_() {
+void Satellite1Radar::hide_unused_entities_() {
+  const RadarEntities &e = this->entities_;
+  for (EntityBase *entity : std::initializer_list<EntityBase *>{
+           e.presence, e.firmware, e.target_state, e.factory_reset, e.restart, e.moving_distance, e.still_distance,
+           e.moving_energy, e.still_energy, e.detection_distance, e.illuminance, e.query_params, e.target_count,
+           e.still_target_count, e.moving_target_count, this->tuner_switch_}) {
+    e.hide_if_unused(entity);
+  }
+  for (text_sensor::TextSensor *zone : e.zone_state)
+    e.hide_if_unused(zone);
+}
+
+void Satellite1Radar::setup_common_entities_() {
   const bool radar_present = (this->detected_type_ == RadarType::LD2410 || this->detected_type_ == RadarType::LD2450);
 
-  if (radar_present && this->runtime_tuner_switch_ == nullptr) {
-    this->runtime_tuner_switch_.reset(new Satellite1RadarTunerSwitch());
-    this->runtime_tuner_switch_->set_write_callback([this](bool state) {
+  if (radar_present && this->entities_.use(this->tuner_switch_) != nullptr) {
+    this->tuner_switch_->set_write_callback([this](bool state) {
       if (state)
         this->start_tuner();
       else
         this->stop_tuner();
     });
-    this->runtime_tuner_switch_->configure_dynamic("Radar Tuner WebUI", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                   this->icon_meta_.tune_vertical);
-    App.register_switch(this->runtime_tuner_switch_.get());
-    this->runtime_tuner_switch_->publish_state(false);
+    this->tuner_switch_->publish_state(false);
   }
 }
 
@@ -139,7 +147,7 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
   this->detected_type_ = type;
   this->detection_complete_ = true;
 
-  this->create_common_entities_();
+  this->setup_common_entities_();
 
   if (radar_type_text_sensor_ != nullptr) {
     switch (type) {
@@ -155,29 +163,24 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
     }
   }
 
-  if (type == RadarType::NONE) {
-    ESP_LOGI(TAG, "No radar detected, disabling loop");
-    this->disable_loop();
-    return;
-  }
-
   if (type == RadarType::LD2410) {
     ld2410_ = std::unique_ptr<LD2410Handler>(new LD2410Handler(*this));
     ld2450_.reset();
-    ld2410_->set_device_class_indices(this->device_class_meta_);
-    ld2410_->set_unit_indices(this->unit_meta_);
-    ld2410_->set_icon_indices(this->icon_meta_);
-    ld2410_->create_and_register_entities();
+    ld2410_->bind_entities(this->entities_);
     ld2410_->setup();
   } else if (type == RadarType::LD2450) {
     ld2450_ = std::unique_ptr<LD2450Handler>(new LD2450Handler(*this));
     ld2410_.reset();
-    ld2450_->set_device_class_indices(this->device_class_meta_);
-    ld2450_->set_unit_indices(this->unit_meta_);
-    ld2450_->set_icon_indices(this->icon_meta_);
     ld2450_->setup();
-    ld2450_->create_and_register_entities();
+    ld2450_->bind_entities(this->entities_);
+  } else {
+    ESP_LOGI(TAG, "No radar detected, disabling loop");
+    this->disable_loop();
   }
+
+  // Entities are created for both radar models; hide the ones the detected radar does not use.
+  // This runs before setup completes (can_proceed() waits for detection), so the API never lists hidden ones.
+  this->hide_unused_entities_();
 }
 
 void Satellite1Radar::dump_config() {
