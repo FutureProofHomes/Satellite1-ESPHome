@@ -96,6 +96,7 @@ With [Voice Support](https://www.home-assistant.io/integrations/voice_support/) 
 
 You can say “Hey Jarvis, what time is it?” without pausing. If **Wake sound** is enabled, the chime plays after Home Assistant confirms the wake word. Rejected detections stay silent. When Home Assistant does not request wake word audio, the original chime and delay still apply.
 
+While verification is active, **Hey Jarvis** and **Okay Nabu** use lower local detection thresholds at each sensitivity level, matching Voice Preview Edition. More potential matches may send audio to Home Assistant. The original thresholds apply when verification is inactive or a timer is ringing, since a local match can stop the timer directly.
 
 ## Why Open Source?
 We believe it is irresponsible to ask customers to trust that our microphone and AI in-a-box protects your privacy.  To hold ourselves and the whole world accountable it is prudent to open-source our work so that we can all benefit from this amazing technology.  Let's build together.
