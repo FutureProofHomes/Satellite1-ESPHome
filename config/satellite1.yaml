@@ -42,6 +42,14 @@ update:
     source: https://raw.githubusercontent.com/FutureProofHomes/Documentation/refs/heads/main/manifest.json
     update_interval: never
 
+interval:
+  # The boot check runs on BLE teardown above; this delay keeps the recurring
+  # check out of the improv/TLS window that update_interval: never guards.
+  - interval: 6h
+    startup_delay: 6h
+    then:
+      - update.check: update_http_request
+
 switch:
   - platform: template
     id: beta_firmware
