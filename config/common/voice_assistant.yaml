@@ -83,11 +83,13 @@ micro_wake_word:
                             - media_player.stop:
                                 announcement: true
                                 id: external_media_player
-                          # Start the voice assistant and play the wake sound, if enabled
+                          # With wake word audio, start streaming immediately and wait for HA to confirm the wake word.
                           else:
                             - if:
                                 condition:
-                                  switch.is_on: wake_sound
+                                  and:
+                                    - switch.is_on: wake_sound
+                                    - lambda: return !id(va).is_wake_word_audio_active();
                                 then:
                                   - script.execute:
                                       id: play_sound
@@ -110,6 +112,10 @@ voice_assistant:
 
   media_player: external_media_player
   micro_wake_word: mww
+  # HA can request a buffer on channel 0, which respects software mute. Channel 1 stays local.
+  wake_word_audio:
+    buffer_duration: 1500ms
+    timeout: 2s
   use_wake_word: false
   noise_suppression_level: 0
   auto_gain: 0 dbfs
@@ -132,7 +138,7 @@ voice_assistant:
         condition:
           and:
             - lambda: return !id(init_in_progress);
-            - lambda: return code != "duplicate_wake_up_detected";
+            - lambda: return code != "duplicate_wake_up_detected" && code != "wake-word-verification-timeout";
         then:
           - lambda: id(voice_assistant_phase) = ${voice_assist_error_phase_id};
           - script.execute: control_leds
@@ -142,7 +148,7 @@ voice_assistant:
         decibel_reduction: 0   # 0 dB means no reduction
         duration: 1.0s
 
-  # When the voice assistant starts: Play a wake up sound, duck audio.
+  # A rejected detection should leave music playing at its original volume.
   on_start:
     # Covers direct API starts as well as local automations.
     - if:
@@ -150,11 +156,37 @@ voice_assistant:
           lambda: return id(satellite1_id).microphone_mute().effectively_muted(millis());
         then:
           - voice_assistant.stop:
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 20   # Number of dB quieter; higher implies more quiet, 0 implies full volume
-        duration: 0.0s          # The duration of the transition (default is 0)
+        else:
+          - if:
+              condition:
+                lambda: return !id(va).is_wake_word_audio_active();
+              then: &duck_media
+                - mixer_speaker.apply_ducking:
+                    id: media_mixing_input
+                    decibel_reduction: 20
+                    duration: 0.0s
+  on_wake_word_detected:
+    # HA accepted the detection. Keep streaming and let existing announcements take priority.
+    - if:
+        condition:
+          and:
+            - lambda: return id(va).is_wake_word_audio_active() && id(va).is_running();
+            - switch.is_on: wake_sound
+            - switch.is_off: timer_ringing
+            - lambda: return id(satellite1_id).audio_available() && !id(satellite1_id).microphone_mute().effectively_muted(millis());
+            - not:
+                media_player.is_muted: external_media_player
+        then:
+          - script.execute:
+              id: play_sound
+              priority: false
+              sound_file: "wake_word_triggered_sound"
   on_listening:
+    # STT starts after verification, and also for button and follow-up runs without a wake word.
+    - if:
+        condition:
+          lambda: return id(va).is_wake_word_audio_active();
+        then: *duck_media
     - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
     - script.execute: control_leds
   on_stt_vad_start:
