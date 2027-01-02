@@ -16,6 +16,7 @@ switch:
     internal: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
+      - script.execute: apply_wake_word_sensitivity
       # Disable stop wake word
       - micro_wake_word.disable_model: stop
       - script.execute: disable_repeat
@@ -36,6 +37,7 @@ switch:
       # Refresh the LED ring
       - script.execute: control_leds
     on_turn_on:
+      - script.execute: apply_wake_word_sensitivity
       # Duck audio
       - mixer_speaker.apply_ducking:
           id: media_mixing_input

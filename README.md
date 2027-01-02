@@ -90,6 +90,13 @@ The Satellite1 ESPHome firmware should be flashed on your [FutureProofHomes Core
 - Support for TTS Announcements via Home Assistant
 - USB-C Power Delivery for easy power input
 
+### Wake word verification
+
+With [Voice Support](https://www.home-assistant.io/integrations/voice_support/) enabled and supported wake words selected, Home Assistant can request up to 1.5 seconds of audio preceding a local detection. Satellite1 buffers this audio on the device and sends it with the live command, even if Home Assistant later rejects the detection. The buffer uses the same microphone channel as voice commands and respects software mute.
+
+You can say “Hey Jarvis, what time is it?” without pausing. If **Wake sound** is enabled, the chime plays after Home Assistant confirms the wake word. Rejected detections stay silent. When Home Assistant does not request wake word audio, the original chime and delay still apply.
+
+While verification is active, **Hey Jarvis** and **Okay Nabu** use lower local detection thresholds at each sensitivity level, matching Voice Preview Edition. More potential matches may send audio to Home Assistant. The original thresholds apply when verification is inactive or a timer is ringing, since a local match can stop the timer directly.
 
 ## Why Open Source?
 We believe it is irresponsible to ask customers to trust that our microphone and AI in-a-box protects your privacy.  To hold ourselves and the whole world accountable it is prudent to open-source our work so that we can all benefit from this amazing technology.  Let's build together.
